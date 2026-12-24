@@ -29,7 +29,7 @@ If you write in two languages, you know this one: you look up and half a sentenc
 - **Works as you type.** You do not have to select anything or press a shortcut.
 - **Easy to overrule.** A short press of <kbd>⌥</kbd> undoes a fix, and Glyph leaves that word alone from then on.
 - **Private by construction.** The app runs in the macOS sandbox without the right to use the network, and [a script](verify.sh) lets you check that.
-- **Does not fail silently.** Glyph checks that each fix arrived. If it cannot work, it opens a window with the reason.
+- **Does not fail silently.** Glyph checks that each fix arrived. If it cannot work, it shows the reason in a window or in the menu.
 
 ## Shortcuts
 
@@ -39,7 +39,7 @@ If you write in two languages, you know this one: you look up and half a sentenc
 | <kbd>⌥</kbd> <kbd>⇧</kbd> | Changes the case of the selected text |
 | <kbd>⌥</kbd> <kbd>⌃</kbd> | Transliterates the selected text, and back |
 
-You can choose another key in the settings.
+You can choose another key in the settings. In terminals these shortcuts do not change selected text.
 
 ## What it looks like
 
@@ -51,7 +51,7 @@ The interface is in Russian only for now.
 
 The settings also cover:
 
-- **Apps** (Программы): fix everything, only Russian → English, only by shortcut, or never. Glyph is off by default in password managers, virtual machines and remote desktops. In terminals it only turns Russian letters into English ones.
+- **Apps** (Программы): fix everything, only Russian → English, only by shortcut, or never. Glyph knows 18 popular password managers, virtual machines and remote desktops, such as 1Password, Bitwarden and Parallels, and stays off in them. In 10 known terminals it only turns Russian letters into English ones. If yours is not in the list, add it there.
 - **Exceptions** (Исключения): words that Glyph must not touch. Words whose fix you undid land here too.
 - **Snippets** (Автозамена): type an abbreviation, then space, <kbd>Tab</kbd> or <kbd>Enter</kbd>, and get the full text. In terminals <kbd>Enter</kbd> does not expand snippets.
 
@@ -61,7 +61,7 @@ The settings also cover:
 
 1. Quit Punto Switcher if you use it, and remove it from the login items. Two such apps would fix each other's fixes.
 2. Open `Glyph.dmg`, drag **Glyph** to **Applications**, and open it from there.
-3. In the Glyph window, click **Открыть настройки** (Open settings), drag the Glyph icon from the window into the list and turn it on. The section is in System Settings → Privacy & Security. Before macOS 27.3 it is called Accessibility. On 27.3 and later Glyph needs full access, not access to selected apps.
+3. In the Glyph window, click **Открыть настройки** (Open settings), drag the Glyph icon from the window into the list, or add Glyph with the **+** button, and turn it on. The section is in System Settings → Privacy & Security. Before macOS 27.3 it is called Accessibility. On 27.3 and later it has another name (in Russian, «Обход защиты системы и приложений»), and Glyph needs full access, not access to selected apps.
 4. Type `ghbdtn` in the same window and press space. A green check mark means that everything works.
 
 The menu bar shows `РУ` or `EN`, the current layout. An exclamation mark means that Glyph has stopped and needs your attention.
@@ -96,9 +96,11 @@ The usual added delay is about 2 ms per key press. Under full CPU load macOS its
 
 ## Privacy
 
-Check it yourself while Glyph is running:
+Check it yourself while Glyph is running. You need the source code and Apple's Command Line Tools:
 
 ```bash
+git clone https://github.com/mrnicoder/glyph.git
+cd glyph
 ./verify.sh
 ```
 
@@ -106,29 +108,31 @@ What protects you:
 
 - **No network.** The sandbox gives the app no right to use it, and the kernel blocks connections. The rights are listed in [`Resources/Tumbler.entitlements`](Resources/Tumbler.entitlements).
 - **No third-party code.** There are no external libraries, and the build downloads nothing.
-- **Typed text stays in memory.** Glyph keeps up to 256 recent key presses. It erases them when you click, switch to another app or stop typing for 30 seconds.
+- **Typed text stays in memory.** Glyph keeps up to 256 recent key presses. It erases them when you click, start typing in another app or stop typing for 30 seconds.
 - **Little is written to disk.** Only settings, snippets and the words whose fix you undid. You can view and erase them in Settings → Приватность (Privacy).
 
 What it does not promise:
 
-- Glyph sees key presses and types by itself. It could not fix text otherwise. The source code, not the kernel, shows that it types only fixes. All typing goes through `press` in [`KeyboardTap.swift`](Sources/Input/KeyboardTap.swift).
+- Glyph sees key presses and types by itself. It could not fix text otherwise. The source code, not the kernel, shows that it types only fixes and snippets, and presses ⌘C, ⌘V and ⇧← to work with selected text. All typing goes through `press` in [`KeyboardTap.swift`](Sources/Input/KeyboardTap.swift).
 - The kernel does let Glyph open addresses through the system, because the button that opens System Settings needs it. `verify.sh` checks the source code to make sure that this is the only address. That check covers an app built from this folder.
 - To convert selected text, Glyph copies it through the shared clipboard and then puts back what was there, usually after two seconds and after up to ten if the app is slow. During that time a clipboard manager or Apple's Universal Clipboard may see the text.
-- If you click before the app answers the copy command, Glyph leaves the clipboard alone, so that it does not overwrite something you have just copied.
+- If you click before the app answers the copy command, Glyph leaves the clipboard alone, so that it does not overwrite something you have just copied. The price is that the selected text may stay in the clipboard instead of what was there before.
 
 ## Good to know
 
 - Undo an automatic fix, and the word goes to Exceptions. Bring the fix back right away, and the word leaves Exceptions.
 - After a click in the middle of a text, Glyph does not fix the first two letters on its own, because they may be the end of a word. The word is fixed together with the next one, or when you press <kbd>⌥</kbd>.
-- In a password field macOS hides key presses from all apps. The menu bar icon becomes an outline, and the menu shows the reason.
+- When a password is shown as dots, macOS usually hides key presses from all apps. The menu bar icon then becomes an outline, and the menu shows the reason. If the password is visible, Glyph may see the key presses like any others.
 - In multi-line snippets a line break is typed as <kbd>⇧</kbd> <kbd>Enter</kbd>, so that a messenger does not send the first line.
 
 ## Building
 
-You need Apple's Command Line Tools with the macOS 26.5 SDK. `build.sh` does not accept another SDK version.
+You need Apple's Command Line Tools with the macOS 26.5 SDK. `build.sh` does not accept another SDK version. The command below installs the version that Apple offers for your macOS. If it comes without this SDK, look for another version on [Apple's downloads page](https://developer.apple.com/download/all/).
 
 ```bash
 xcode-select --install
+git clone https://github.com/mrnicoder/glyph.git
+cd glyph
 ```
 
 Create a signing key once:
@@ -160,7 +164,7 @@ Thanks to the permanent key, macOS treats a new build as the same app and keeps 
 
 ## Status
 
-Version 1.2 is tested on a Mac with Apple Silicon and macOS 27.3. It has not been tested on a real Intel Mac or on older macOS versions.
+Version 1.2 was tested on one Mac with Apple Silicon and macOS 27.3. Not tested yet: installation on another Mac, launch after a restart, a real Intel Mac and older macOS versions. The full set of window tests has not been rerun on the latest build. The details are in [`CLAUDE.md`](CLAUDE.md), in Russian.
 
 ## Uninstalling
 
