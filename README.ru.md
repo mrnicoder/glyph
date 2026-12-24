@@ -10,6 +10,8 @@
 
 macOS 14 и новее · Apple Silicon и Intel · без доступа к сети · без стороннего кода
 
+[**Скачать**](https://github.com/mrnicoder/glyph/releases/latest/download/Glyph.dmg)
+
 [English](README.md) · **Русский**
 
 </div>
@@ -53,7 +55,7 @@ macOS 14 и новее · Apple Silicon и Intel · без доступа к с�
 
 ## Установка
 
-Готового файла для скачивания пока нет, поэтому сначала [соберите программу](#сборка). Получится `Glyph.dmg`.
+[**Скачайте Glyph.dmg**](https://github.com/mrnicoder/glyph/releases/latest/download/Glyph.dmg) ([описание выпуска](https://github.com/mrnicoder/glyph/releases/latest)) или [соберите сами](#сборка).
 
 1. Закройте Punto Switcher, если он запущен, и уберите его из автозапуска. Две такие программы исправляли бы друг друга.
 2. Откройте `Glyph.dmg`, перетащите «Glyph» на папку «Applications» и откройте его из «Программ».
@@ -161,3 +163,12 @@ Tools/signing-key.sh
 ## Удаление
 
 Завершите Glyph, удалите его из «Программ» и из того же списка в разделе «Конфиденциальность и безопасность». Настройки лежат в `~/Library/Containers/local.tumbler`.
+
+## Лицензия
+
+© 2026 mrnicoder. [PolyForm Strict License 1.0.0](LICENSE.md). Коротко:
+
+- Пользоваться Glyph и читать исходный код можно в некоммерческих целях.
+- Распространять, изменять и делать на его основе новые программы нельзя.
+
+Исходный код открыт для чтения, но это не open source. Главный — текст лицензии на английском, а не этот пересказ.

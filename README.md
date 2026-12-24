@@ -10,6 +10,8 @@
 
 macOS 14+ · Apple Silicon and Intel · no network access · no third-party code
 
+[**Download**](https://github.com/mrnicoder/glyph/releases/latest/download/Glyph.dmg)
+
 **English** · [Русский](README.ru.md)
 
 </div>
@@ -55,7 +57,7 @@ The settings also cover:
 
 ## Installation
 
-There is no prebuilt download yet, so [build the app](#building) first. You will get `Glyph.dmg`.
+[**Download Glyph.dmg**](https://github.com/mrnicoder/glyph/releases/latest/download/Glyph.dmg) ([release notes](https://github.com/mrnicoder/glyph/releases/latest)), or [build it yourself](#building).
 
 1. Quit Punto Switcher if you use it, and remove it from the login items. Two such apps would fix each other's fixes.
 2. Open `Glyph.dmg`, drag **Glyph** to **Applications**, and open it from there.
@@ -163,3 +165,12 @@ Version 1.2 is tested on a Mac with Apple Silicon and macOS 27.3. It has not bee
 ## Uninstalling
 
 Quit Glyph, delete it from Applications and remove it from the same list in Privacy & Security. The settings are in `~/Library/Containers/local.tumbler`.
+
+## License
+
+© 2026 mrnicoder. [PolyForm Strict License 1.0.0](LICENSE.md). In short:
+
+- You may use Glyph and read its source code for noncommercial purposes.
+- You may not distribute it, change it or make new works based on it.
+
+This is a source-available license, not an open-source one. The license text takes precedence over this summary.
