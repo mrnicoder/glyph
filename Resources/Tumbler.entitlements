@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Песочница. Права на сеть (com.apple.security.network.*) здесь нет, поэтому сеть закрыта. -->
+	<key>com.apple.security.app-sandbox</key><true/>
+	<!-- Сверх того — только запреты. Они закрывают обходные пути, которые обычная песочница оставляет:
+	     запустить другую программу напрямую, управлять другой программой. Открывать адреса через систему (lsopen)
+	     песочница разрешает: это нужно кнопке «Открыть настройки».
+	     no-report: запрет действует, но без отчёта. Ради отчёта macOS останавливает всю программу, под нагрузкой
+	     больше чем на секунду, и нажатия за это время пропадают. -->
+	<key>com.apple.security.temporary-exception.sbpl</key>
+	<array>
+		<string>(deny default (with no-report))</string>
+		<string>(deny mach-lookup (global-name "com.apple.tsm.portname") (with no-report))</string>
+		<string>(deny network* (with no-report))</string>
+		<string>(deny process-fork (with no-report))</string>
+		<string>(deny process-exec* (subpath "/") (with no-report))</string>
+		<string>(deny appleevent-send (with no-report))</string>
+	</array>
+</dict>
+</plist>

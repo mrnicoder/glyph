@@ -1,0 +1,38 @@
+# Команды: в английской раскладке их нельзя трогать вообще.
+cd ~/projects && ls -la
+git add . && git commit -m "fix typo" && git push origin main
+git checkout -b feature/new-login
+npm install --save-dev typescript eslint prettier
+npm run dev
+docker compose up -d --build
+kubectl get pods -n production
+ssh root@192.168.1.10 -p 2222
+rm -rf node_modules dist .cache
+brew install ffmpeg imagemagick jq ripgrep
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+ffmpeg -i input.mov -c:v libx264 -crf 23 output.mp4
+curl -X POST https://api.example.com/v1/users -H "Content-Type: application/json"
+grep -rn "TODO" src/ | wc -l
+find . -name "*.log" -mtime +7 -delete
+tar -czvf backup.tar.gz ./data
+chmod +x deploy.sh && ./deploy.sh
+ps aux | grep nginx
+sudo systemctl restart postgresql
+psql -U postgres -d mydb -c "SELECT * FROM users LIMIT 10;"
+export PATH="$HOME/.local/bin:$PATH"
+swift build -c release
+xcrun simctl list devices
+vim ~/.zshrc
+cat /etc/hosts
+scp file.txt user@host:/tmp/
+tmux new -s work
+htop
+make clean && make -j8
+cargo build --release
+go run main.go
+const { data, error } = await supabase.from('users').select('*')
+for i in range(len(arr)): print(i, arr[i])
+if (err != nil) { return nil, err }
+let x = arr.map((v) => v * 2).filter(Boolean)
+SELECT id, name FROM users WHERE created_at > now() - interval '7 days'

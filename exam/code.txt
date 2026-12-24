@@ -1,0 +1,66 @@
+# Код на разных языках, написан для проверки: в английской раскладке его нельзя трогать вообще.
+import os, sys, fcntl, re
+from collections import defaultdict as dd
+def parse_ns_headers(ns_headers, strict=False):
+r"""Split raw header lines into pairs."""
+rx = re.compile(r"^(\d\d?):(\d\d)(?::(\d\d))?$", re.ASCII)
+ns_cookies = [h for h in ns_headers if h.startswith('Set-')]
+_http_vsn = 11
+if self._http_vsn == 10 and buf != b'':
+return b''.join(chunks)
+raise ValueError(f'bad value: {val!r}')
+fcntl.fcntl(fd, fcntl.F_SETFL, fl | os.O_NONBLOCK)
+fds_to_keep.add(errpipe_write)
+with open(path, 'rb') as fh:
+for k, v in sorted(dct.items()):
+print("%s: %d" % (key, n_items))
+lst = [x ** 2 for x in range(10) if x % 2]
+tmp_dir = os.environ.get("TMPDIR", "/tmp")
+except (OSError, KeyError) as exc:
+assert cfg["db"]["host"] == "localhost"
+yield from _walk(node.left, depth + 1)
+@property
+lambda x, y: x + y
+#include <stdio.h>
+static int buf_len(const char *s, size_t n) {
+for (int i = 0; i < n; i++) { sum += a[i]; }
+char *ptr = malloc(sizeof(*ptr) * len);
+if (!ptr || errno == ENOMEM) return -1;
+struct node { int val; struct node *next; };
+#define MAX_LEN 256
+printf("%s\n", argv[1]);
+typedef unsigned char u8;
+memcpy(dst, src, n * sizeof(u32));
+const el = document.querySelector('.btn-primary');
+el.addEventListener('click', (e) => e.preventDefault());
+export default function App({ items, onSelect }) {
+const [val, setVal] = useState(null);
+return items.map((it) => <li key={it.id}>{it.name}</li>);
+let res = await fetch(`/api/v2/users/${id}?limit=20`);
+if (typeof cb === 'function') cb(err, data);
+type Props = { id: string; tags?: string[] };
+module.exports = { fmt, parse_url, DEFAULT_TTL };
+func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+defer rows.Close()
+go func() { ch <- struct{}{} }()
+fn main() -> Result<(), Box<dyn Error>> {
+let mut vec: Vec<u8> = Vec::with_capacity(n);
+match opt { Some(x) => x, None => return Err(e) }
+impl<T: Clone> Stack<T> { pub fn push(&mut self, t: T) {} }
+guard let url = URL(string: str) else { return nil }
+@inline(__always) private func slot(_ c: UInt16) -> UInt8 {
+public private(set) var ws_start = 0
+SELECT u.id, COUNT(*) AS cnt FROM users u LEFT JOIN orders o ON o.user_id = u.id
+WHERE o.created_at >= '2024-01-01' GROUP BY u.id HAVING cnt > 3;
+ALTER TABLE tx_log ADD COLUMN src_ip VARCHAR(45);
+.card > .title { margin: 0 auto; padding: 12px 1.5em; }
+@media (max-width: 640px) { .nav { display: none; } }
+<div class="row"><a href="/docs?q=1&lang=en">Docs</a></div>
+for f in *.log; do gzip "$f" && mv "$f.gz" /var/tmp/; done
+if [ -z "$PATH_INFO" ]; then echo "usage: $0 <src> <dst>" >&2; exit 1; fi
+awk '{ print $2 }' access.log | sort -nr | uniq -c | head
+{"name": "app", "version": "1.0.3", "deps": {"ws": "^8.2"}}
+apiVersion: v1
+- name: DB_URL
+CFLAGS += -Wall -O2 -std=c11

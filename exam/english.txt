@@ -1,0 +1,51 @@
+# Everyday English, written separately from the dictionaries.
+hey, how was your weekend?
+I'm running late, be there in ten minutes
+did you get my message about the meeting?
+let me know if you need any help with that
+sorry, I can't make it tonight
+that sounds like a great idea to me
+where do you want to go for lunch?
+I don't think he knows what he's talking about
+can you send me the file again? it won't open
+we should probably leave before the traffic gets bad
+thanks for your help, I really appreciate it
+it's been raining all day here
+what time does the train leave?
+I'll call you back in a bit
+she said she would do it by Friday
+please review the pull request when you have a chance
+the build is failing on the main branch
+we need to fix the login page before the release
+is there a way to export this as a CSV?
+I just pushed a fix, can you test it?
+the API returns a 404 if the user is not found
+could you add some comments to this function?
+let's move the meeting to 3 pm
+my flight got cancelled, so I'm stuck at the airport
+do you have a phone charger I could borrow?
+no worries, take your time
+I've never been to Paris, but I'd love to go
+he's a nice guy but a bit weird
+how much does it cost to rent a car?
+you should try the new coffee place on the corner
+happy birthday! hope you have a wonderful day
+I forgot my password again
+turn off the lights when you leave
+the kids are asleep, so keep it down
+what's the best way to learn a new language?
+it doesn't matter, just pick one
+I was thinking about what you said yesterday
+make sure to save your work before you close the app
+we ran out of milk, can you buy some?
+see you tomorrow at the office
+the weather is so nice today, let's go for a walk
+he quit his job and moved to Berlin
+this is exactly what I was looking for
+are you free this Saturday?
+I'm not sure if this is the right address
+we are hiring a senior frontend developer
+the package should arrive by Monday
+do not reply to this email
+click the link below to reset your password
+it was nice to meet you all
