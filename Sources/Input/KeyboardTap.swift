@@ -12,11 +12,15 @@ public final class KeyboardTap {
         case session
         /// Одно тестовое окно.
         case process(pid_t)
+        /// Без перехвата, для `rehearse`.
+        case nowhere
     }
 
     /// Метка собственных событий. По ней программа узнаёт свои нажатия и не разбирает их повторно.
     /// В старшей половине числа — порядковый номер нажатия, чтобы заметить пропажу.
     public static let mark: Int64 = 0x544D_424C
+    /// Служебное нажатие: само до программ не доходит, а только даёт напечатать правку внутри перехвата.
+    private static let carrier: Int64 = 0x7FFF_FFFF << 32 | mark
     public static func isOwn(_ value: Int64) -> Bool { value & 0xFFFF_FFFF == mark }
 
     // Обращаться только из потока перехвата, через `perform`.
@@ -68,10 +72,14 @@ public final class KeyboardTap {
     private var onUserAction: ((Bool) -> Void)?
     private var switches = 0
     private var overrideUntil: UInt64 = 0
+    private var awaiting: UInt64 = 0        // до какого времени ждать, что нажатая смена языка состоится
+    private var change: Lang?               // человек сменил язык, а движок об этом ещё не знает
     private var outbox: [CGEvent] = []      // только для тестового окна
 
     /// Сколько после переключения дописывать букву в событие самим: программы узнают о новой раскладке не сразу.
     private static let settle = Clock.ticks(0.4)
+    /// Сколько ждать уведомления о раскладке после ⌘Space. Обычно оно приходит через 40–70 мс.
+    private static let expectation = Clock.ticks(0.5)
     /// Сколько самое большее ждать, пока система переключит раскладку.
     private static let patience = Clock.ticks(5)
     /// После такого простоя набранное стирается из памяти.
@@ -188,6 +196,7 @@ public final class KeyboardTap {
         switch scope {
         case .session: return CGEvent.tapCreate(tap: .cgSessionEventTap, place: last ? .tailAppendEventTap : .headInsertEventTap, options: options, eventsOfInterest: mask, callback: last ? watch : callback, userInfo: me)
         case .process(let pid): return CGEvent.tapCreateForPid(pid: pid, place: .headInsertEventTap, options: options, eventsOfInterest: mask, callback: callback, userInfo: me)
+        case .nowhere: return nil
         }
     }
 
@@ -197,13 +206,17 @@ public final class KeyboardTap {
     private func handle(_ proxy: CGEventTapProxy, _ type: CGEventType, _ e: CGEvent) -> Bool {
         switch type {
         case .keyDown:
-            if Self.isOwn(e.getIntegerValueField(.eventSourceUserData)) { return false }
+            let value = e.getIntegerValueField(.eventSourceUserData)
+            if value == Self.carrier { retarget(e); applyChange(proxy); return true }
+            if Self.isOwn(value) { return false }
             gestures.spoil()
             onUserAction?(e.flags.contains(.maskCommand) && [7, 8].contains(e.getIntegerValueField(.keyboardEventKeycode)))
             keyDown(proxy, e)
             if !delivery.sent.isEmpty { delivery.fence = e.timestamp }
         case .flagsChanged:
             if Self.isOwn(e.getIntegerValueField(.eventSourceUserData)) { return false }
+            // 🌐 и Caps Lock тоже могут менять язык.
+            if [57, 63].contains(e.getIntegerValueField(.keyboardEventKeycode)) { expectSwitch() }
             guard let g = gestures.flags(e.flags, code: e.getIntegerValueField(.keyboardEventKeycode), hotKey: hotKey, extra: extraGestures, now: mach_absolute_time()) else { return false }
             retarget(e)
             return gesture(g, proxy, e)
@@ -216,6 +229,7 @@ public final class KeyboardTap {
             gestures.spoil()
             onUserAction?(true)
             engine.reset(caution: Engine.midWordCaution)
+            applyChange(proxy)
             clickedIn = front
         }
         return false
@@ -241,13 +255,17 @@ public final class KeyboardTap {
 
     private func keyDown(_ proxy: CGEventTapProxy, _ e: CGEvent) {
         retarget(e)
+        applyChange(proxy)
+        giveUp()
         clickedIn = -1
         if paused || engine.mode == .off { return }
         let flags = e.flags
         let code = UInt8(truncatingIfNeeded: e.getIntegerValueField(.keyboardEventKeycode) & 127)
         // С ⌃ стрелки переключают рабочие столы, это обычное сочетание.
         if Self.moves.contains(code), !flags.contains(.maskControl) { engine.reset(caution: Engine.midWordCaution); return }
-        // Сочетания клавиш могут сделать с текстом что угодно.
+        // ⌘Space, ⌃Space, ⌃⌥Space меняют язык, а текст не трогают.
+        if code == 49, !flags.isDisjoint(with: [.maskCommand, .maskControl]) { expectSwitch(); return }
+        // Прочие сочетания клавиш могут сделать с текстом что угодно.
         guard flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) else { engine.reset(); return }
         CFRunLoopTimerSetNextFireDate(idle, CFAbsoluteTimeGetCurrent() + Self.memory)
 
@@ -261,8 +279,13 @@ public final class KeyboardTap {
             let shift = flags.contains(.maskShift), caps = flags.contains(.maskAlphaShift)
             // Esc, F-клавиши: текст мог измениться.
             guard engine.char(code, shift: shift, caps: caps) != 0 else { engine.reset(); return }
-            act(engine.key(code, shift: shift, caps: caps), proxy)
-            if engine.lang != before { switched() }
+            if e.getIntegerValueField(.keyboardEventAutorepeat) != 0, engine.detector.isLetterKey(Stroke(code: code, shift: shift, caps: caps, lang: before)) {
+                // Удержанная буква: вместо повторов программа может показать меню акцентов. Сколько букв на экране, неизвестно.
+                engine.reset(caution: Engine.midWordCaution)
+            } else {
+                act(engine.key(code, shift: shift, caps: caps), proxy)
+                if engine.lang != before { switched() }
+            }
             if mach_absolute_time() < overrideUntil {
                 var c = engine.char(code, shift: shift, caps: caps)
                 e.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
@@ -276,6 +299,7 @@ public final class KeyboardTap {
     /// Возвращает true, если отпускание модификатора уже отправлено копией.
     private func gesture(_ g: Gesture, _ proxy: CGEventTapProxy, _ e: CGEvent) -> Bool {
         if paused || engine.mode == .off { return false }
+        applyChange(proxy)
         let before = engine.lang
         guard g == .convert, let release = e.copy(), case let a = engine.manual(), a != .none else {
             // Выделенным текстом займёмся, когда программа увидит, что модификатор отпущен.
@@ -316,8 +340,38 @@ public final class KeyboardTap {
 
     /// Раскладку сменил пользователь или другая программа.
     public func layoutChanged(to l: Lang, byUser: Bool) {
-        overrideUntil = 0
-        engine.layoutChanged(to: l, byUser: byUser)
+        giveUp()
+        overrideUntil = byUser ? mach_absolute_time() + Self.settle : 0
+        guard byUser, l != engine.lang, !engine.strokes.isEmpty else { change = nil; engine.layoutChanged(to: l, byUser: byUser); return }
+        // Может понадобиться правка, а печатать её можно только внутри перехвата: иначе клавиша, нажатая прямо сейчас, её обгонит.
+        change = l
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: 127, keyDown: true) else { return }
+        e.flags = []
+        e.setIntegerValueField(.eventSourceUserData, value: Self.carrier)
+        post(e, nil)
+    }
+
+    /// Сообщает движку о смене языка — на служебном нажатии или на клавише человека, смотря что пришло раньше.
+    private func applyChange(_ proxy: CGEventTapProxy) {
+        guard let l = change else { return }
+        change = nil
+        act(engine.layoutChanged(to: l, byUser: true), proxy)
+        if engine.lang != l { switched() }
+    }
+
+    /// Уведомления о раскладке нет слишком долго: языка не сменили.
+    private func giveUp() {
+        guard awaiting != 0, mach_absolute_time() >= awaiting else { return }
+        awaiting = 0
+        engine.didNotSwitch()
+    }
+
+    /// Нажато то, чем меняют язык. Пока неизвестно, сменился ли он, буквы пишем сами: экран и память не разойдутся.
+    private func expectSwitch() {
+        if paused || engine.mode == .off { return }
+        engine.willSwitch()
+        awaiting = mach_absolute_time() + Self.expectation
+        overrideUntil = max(overrideUntil, awaiting)
     }
 
     // MARK: Печать
@@ -365,8 +419,19 @@ public final class KeyboardTap {
         switch scope {
         case .session: if let proxy { e.tapPostEvent(proxy) } else { e.post(tap: .cgSessionEventTap) }
         case .process(let pid): if proxy != nil { outbox.append(e) } else { e.postToPid(pid) }
+        case .nowhere: outbox.append(e)
         }
     }
+
+    /// Проверка без окна и разрешений: событие проходит обычный путь, а всё отправленное возвращается списком и никуда не уходит.
+    /// `passed` — дойдёт ли до программы само событие.
+    public func rehearse(_ type: CGEventType, _ e: CGEvent) -> (sent: [CGEvent], passed: Bool) {
+        scope = .nowhere
+        let replaced = handle(OpaquePointer(bitPattern: 1)!, type, e)
+        return (takeSent(), !replaced)
+    }
+    /// Что отправлено после прошлого вызова, для проверки.
+    public func takeSent() -> [CGEvent] { defer { outbox = [] }; return outbox }
 
     // MARK: Дошла ли правка
 

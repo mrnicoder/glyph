@@ -64,6 +64,9 @@ public final class Detector {
         }
     }
 
+    /// Цена знака в конце слова.
+    func trailing(_ s: Stroke, _ l: Lang) -> Float { Self.trailing[Int(Self.slot(layouts.char(s, l)))] }
+
     @inline(__always) public static func isDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
 
     // MARK: Чтение
@@ -213,7 +216,10 @@ public final class Detector {
             if !alt.abbreviation, alt.gibberish { return Verdict(delta: 0, needed: 99, keepLast: 0, letters: alt.letters, gibberish: junk) }
             need += alt.abbreviation ? 6 : Self.unknownFinal
         }
-        else if alt.abbreviation, alt.letters == 3, !cur.known { need = alt.bits < 15.5 ? 3.5 : 6.5 }   // «ГКД» → «URL»
+        else if alt.abbreviation, alt.letters >= 3, !cur.known {
+            // «ГКД» → «URL», «ЦДФТ» → «WLAN». Русских сокращений с Ъ, Ы, Ь не бывает: «КЫФ» — точно «RSA».
+            need = l == .ru && s.contains(where: hasSign) ? -2 : alt.letters == 3 && alt.bits < 15.5 ? 3.5 : 6.5
+        }
         // Смесь букв и цифр — чаще артикул, код или пароль, чем слово.
         if cur.digitsAfterLetters || alt.digitsAfterLetters { need += cur.lettersAfterDigits || alt.lettersAfterDigits ? 60 : (alt.longest <= 2 ? 9 : 6) }
         else if alt.lettersAfterDigits { need += alt.known && !cur.known ? -2 : 3 }   // «10rv» → «10км»
@@ -221,6 +227,9 @@ public final class Detector {
         let signs = max(0, cur.bits - cur.letterBits - (alt.bits - alt.letterBits))
         return Verdict(delta: cur.bits - alt.bits, needed: need + extra, keepLast: keep, letters: alt.letters, longest: alt.longest, signs: signs, gibberish: junk)
     }
+
+    /// Ъ, Ы или Ь.
+    private func hasSign(_ s: Stroke) -> Bool { (27...29).contains(LanguageModel.letter(layouts.char(s, .ru), .ru)) }
 
     /// Число с единицей измерения. «10rv» — это «10км», а «10k» и «2x» остаются: это тоже обычные записи.
     private func units(_ s: UnsafeBufferPointer<Stroke>, _ l: Lang) -> Verdict? {

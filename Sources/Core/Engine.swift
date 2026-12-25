@@ -59,16 +59,32 @@ public final class Engine {
     /// Последняя автоматическая правка — чтобы отменить её целиком.
     private struct Undo { var flipped: [Range<Int>]; var end: Int; var capital: Int?; var from: Lang }
 
+    /// Человек сменил язык посреди слова: нажатия `start..<at` сделаны в `from`, следующие — в `to`.
+    /// `fixed` — до этого слово уже исправил Glyph, `ours` — прежний язык включил он, и человек мог этого не заметить, `shown` — его чтение на экране уже выбрано,
+    /// `earlier` — сомнительные слова перед ним: окажется, что начало слова набрано не в той раскладке, — значит, и они тоже.
+    private struct Turn { var start: Int; var at: Int; var from: Lang; var to: Lang; var fixed: Bool; var ours: Bool; var earlier: [Doubt]; var shown = false }
+    /// Состояние до смены языка. Из набранного здесь только раскладки нажатий с номера `start`, самих клавиш нет.
+    private struct Before {
+        var lang: Lang, caution: Float, doubts: [Doubt], undo: Undo?, turn: Turn?, turned: Bool, locked: Bool, flips: Int, switchedByUs: Bool, ours: Bool
+        var start: Int, langs: [Lang]
+    }
+
     private var wordStart = 0           // начало текущего слова (после пробела)
     private var doubts: [Doubt] = []
     private var undo: Undo?
     private var locked = false          // текущее слово автоматически не трогать
     private var rejecting = false       // отмена посреди слова: запомнить его, когда допечатают
-    private var disagreed = false       // человек сам вернул раскладку посреди исправленного слова
+    private var mark: Int?              // сколько было набрано, когда человек нажал смену языка
+    private var awaiting = false        // уведомления о новой раскладке после этого ещё не было
+    private var turn: Turn?             // язык сменили посреди текущего слова
+    private var turned = false          // в текущем слове человек уже менял язык
+    private var decided: Int?           // начало прошлого слова, если человек уже решил, каким ему быть
+    private var before: Before?         // что было до последней смены языка, пока после неё ничего не нажато
     private var flips = 0               // сколько раз текущее слово уже исправлено автоматически
     private var caution: Float = 0      // осторожность, накопленная контекстом
     private var firstCaution: Float = 0 // осторожность для самого первого слова: слева от него может стоять начало слова
     private var switchedByUs = false    // текущую раскладку включила программа, а не человек
+    private var ours = false            // раскладку включила правка Glyph в этой строке: человек мог и не заметить
     private var seenEn = 0, seenRu = 0  // сколько слов каждого языка подтвердилось в этой строке
     private var code = 0                // сколько ближайших слов считать программным кодом
     private var neverPrefixes: Set<String> = []
@@ -99,7 +115,8 @@ public final class Engine {
         wordStart = 0
         doubts.removeAll(keepingCapacity: true)
         undo = nil
-        locked = false; rejecting = false; disagreed = false; flips = 0
+        locked = false; rejecting = false; flips = 0
+        mark = nil; turn = nil; turned = false; decided = nil; before = nil; ours = false
         seenEn = 0; seenRu = 0; code = 0
         caution = 0; firstCaution = c
     }
@@ -114,19 +131,65 @@ public final class Engine {
         strokes.removeLast(n)
     }
 
-    /// Раскладка сменилась. Если это сделал пользователь, ближайшее слово он набирает осознанно.
-    public func layoutChanged(to l: Lang, byUser: Bool) {
-        guard l != lang else { return }
-        lang = l
-        switchedByUs = !byUser
-        if byUser, flips == 1, let r = undo?.flipped.last, r.lowerBound >= wordStart, strokes[r.lowerBound].lang != l {
-            // «fcn» стало «аст», и человек вернул английскую: значит, правка лишняя. Готовое слово, «Figma», остаётся.
-            disagreed = !slice(r.lowerBound, strokes.count) { detector.read($0, as: l.other, complete: true) }.known
+    /// Нажато сочетание, которым меняют язык. Сменится ли он, ещё неизвестно: macOS сообщит позже.
+    public func willSwitch() { mark = strokes.count; awaiting = true }
+    /// Смены языка после `willSwitch` не последовало.
+    public func didNotSwitch() { mark = nil; awaiting = false }
+
+    /// Раскладка сменилась. Если это сделал человек, всё набранное после `willSwitch` он набирал уже на новом языке,
+    /// а слово, посреди которого он нажал, читается заново.
+    @discardableResult public func layoutChanged(to l: Lang, byUser: Bool) -> Action {
+        awaiting = false
+        guard l != lang else { return .none }
+        guard byUser else {
+            lang = l; switchedByUs = true; ours = false
+            mark = nil; before = nil
+            return .none
         }
-        if byUser { caution = max(caution, 6); doubts.removeAll(keepingCapacity: true) }
+        if let b = before, b.lang == l { return restore(b) }
+        let end = strokes.count, at = mark ?? end, old = lang, byGlyph = ours
+        var start = wordStart, stop = end                       // слово, в котором или сразу после которого нажали
+        if at < start {
+            start = startOfWord(before: at); stop = at
+            while !isSpace(stop) { stop += 1 }
+        }
+        let earlier = doubtful(before: start), base = earlier.first?.range.lowerBound ?? start
+        before = Before(lang: lang, caution: caution, doubts: doubts, undo: undo, turn: turn, turned: turned, locked: locked, flips: flips,
+                        switchedByUs: switchedByUs, ours: ours, start: base, langs: strokes[base...].map(\.lang))
+        let shown = before!.langs, (fixed, word) = lastWord(before: at)
+        lang = l; switchedByUs = false; ours = false
+        doubts.removeAll(keepingCapacity: true)
+        if may(l) { _ = apply([at..<end], l) }
+        if at == start {
+            // Язык сменили перед словом: его набирают осознанно. После верной правки Glyph это не довод: нажать могли по привычке.
+            if !word { caution = max(caution, 6) }
+        } else if stop < end {
+            // Слово кончилось раньше, чем пришло уведомление.
+            if !word { caution = max(caution, 6) }
+            if decided != start, let t = turnedWord(start, at, from: old, fixed: fixed, ours: byGlyph, earlier) { weigh(t, stop, final: true) }
+        } else if turned {
+            // Второй раз в том же слове — приказ.
+            locked = true; turn = nil; undo = nil
+        } else {
+            turned = true
+            if !locked { turn = turnedWord(start, at, from: old, fixed: fixed, ours: byGlyph, earlier) }
+            if turn == nil { caution = max(caution, 6) }
+        }
+        return redraw(base, shown, pending: 0)
+    }
+
+    /// Язык вернули, ничего не нажав: первой смены как не было.
+    private func restore(_ b: Before) -> Action {
+        let shown = strokes[b.start...].map(\.lang)
+        lang = b.lang; caution = b.caution; doubts = b.doubts; undo = b.undo; turn = b.turn; turned = b.turned
+        locked = b.locked; flips = b.flips; switchedByUs = b.switchedByUs; ours = b.ours
+        before = nil
+        if may(lang) { for i in b.langs.indices { strokes[b.start + i].lang = b.langs[i] } }
+        return redraw(b.start, shown, pending: 0)
     }
 
     public func backspace() {
+        before = nil
         guard !strokes.isEmpty else {
             // Стирают незнакомый текст: слева может остаться начало слова.
             firstCaution = max(firstCaution, Self.midWordCaution)
@@ -136,12 +199,14 @@ public final class Engine {
         let n = strokes.count
         if let u = undo, n < u.end { undo = nil }
         doubts.removeAll { $0.range.upperBound > n }
+        if let m = mark, n < m { mark = nil }
+        if let t = turn, n < t.at { if n > t.start { turn!.at = n } else { turn = nil } }
         if n < wordStart {
             // Вернулись в уже принятое слово: пользователь правит его сам.
             wordStart = startOfWord(before: n)
-            locked = true
+            locked = true; turn = nil
         }
-        if n == wordStart { locked = false; rejecting = false; flips = 0 }
+        if n == wordStart { locked = false; rejecting = false; turned = false; turn = nil; flips = 0 }
     }
 
     // MARK: Нажатия
@@ -155,13 +220,12 @@ public final class Engine {
     /// а это нажатие нужно пропустить уже в раскладке `lang`.
     public func key(_ code: UInt8, shift: Bool, caps: Bool) -> Action {
         trim()
+        if before != nil { before = nil }
         let s = Stroke(code: code, shift: shift, caps: caps, lang: lang)
         guard detector.isLetterKey(s) else { return sign(s) }
         strokes.append(s)
-        if disagreed {
-            disagreed = false
-            if detector.isLetter(s, lang), let back = takeBack(pending: 1) { return back }
-        }
+        if let t = turn { return t.shown ? .none : reread(t, final: false, pending: 1) }
+        if wordOver { return .none }
         if flips == 1, looksSecret(), let back = takeBack(pending: 1) { return back }
         guard mayAct, flips == 0 else { return .none }
         let run = runStart(), end = strokes.count
@@ -178,6 +242,7 @@ public final class Engine {
     /// После Enter и Tab вызывающий обязан сделать `reset()`, как только напечатает правку.
     public func boundary(_ b: Boundary) -> Action {
         trim()
+        if before != nil { before = nil }
         var action = Action.none
         if strokes.count > wordStart {
             if let text = snippet(b) {
@@ -185,19 +250,24 @@ public final class Engine {
                 reset()
                 return action
             }
-            if !(mode == .toLatinOnly && b == .enter) { action = finishWord(last: true) }
+            if !(mode == .toLatinOnly && b == .enter) { action = turn.map(finishTurned) ?? (wordOver ? .none : finishWord(last: true)) }
         }
         if b == .space { strokes.append(Stroke(code: 49, shift: false, caps: false, lang: lang)) }
+        decided = turned || locked ? wordStart : nil
         wordStart = strokes.count
-        locked = false; rejecting = false; disagreed = false; flips = 0
+        locked = false; rejecting = false; turned = false; turn = nil; flips = 0
         return action
     }
 
     /// Знак, который не буква ни в одной раскладке: цифра, дефис, скобка.
     private func sign(_ s: Stroke) -> Action {
-        disagreed = false
+        before = nil
         var action = Action.none
-        if !Detector.isDigit(detector.layouts.char(s, lang)), strokes.count > wordStart { action = finishWord(last: false, next: s) }
+        if !Detector.isDigit(detector.layouts.char(s, lang)), strokes.count > wordStart {
+            action = turn.map { reread($0, final: true, pending: 0) } ?? (wordOver ? .none : finishWord(last: false, next: s))
+            if let t = turn, t.at == strokes.count, byHabit(t, [s]) { lang = t.from; ours = true }
+            turn = nil
+        }
         var t = s
         t.lang = lang
         strokes.append(t)
@@ -206,6 +276,136 @@ public final class Engine {
 
     private var mayAct: Bool {
         autoSwitch && !locked && (mode == .full || (mode == .toLatinOnly && lang == .ru))
+    }
+
+    /// Можно ли по правилу программы самим писать на этом языке.
+    private func may(_ l: Lang) -> Bool { autoSwitch && (mode == .full || (mode == .toLatinOnly && l == .en)) }
+
+    // MARK: Язык сменили посреди слова
+
+    // Пороги подобраны на выборке из словаря; слова вне её — строки «отложенные» в selftest toggle.
+    private static let seam: Float = 8              // слово из двух языков: «PDFка»
+    private static let unfamiliar: Float = 14       // чтения нет в словаре, или из двух языков так слов не составляют
+    private static let ending = 5                   // букв в русском окончании
+    private static let against: Float = 18          // человек сменил язык сам, а верным оказался прежний
+    private static let guessed: Float = 25          // догадка Glyph словом не стала, и человек вернул язык: «fcn» → «аст» → «fcntl»
+    private static let whole: Float = 6             // язык сменили после последней буквы: скорее ради следующего слова
+    // Перевес, чтобы не ждать конца слова.
+    private static let sure: Float = 6              // в пользу языка, который выбрал человек
+    private static let insist: Float = 20           // против его выбора
+
+    /// Есть ли что решать: перед нажатием стоят буквы, и вся эта часть слова на прежнем языке.
+    /// Часть до знака, «html-» или «по-», решена, когда его набрали; пересматривается она, только если правка Glyph словом не стала.
+    private func turnedWord(_ start: Int, _ at: Int, from: Lang, fixed: Bool, ours: Bool, _ earlier: [Doubt]) -> Turn? {
+        let sign = !detector.isLetterKey(strokes[at - 1])
+        if sign, !fixed || slice(start, at, { detector.read($0, as: from, complete: true) }).known { return nil }
+        let a = sign ? start : lastSegment(start, at) ?? start
+        guard strokes[a..<at].allSatisfy({ $0.lang == from }) else { return nil }
+        return Turn(start: a, at: at, from: from, to: from.other, fixed: fixed, ours: ours, earlier: earlier)
+    }
+
+    /// Слово перед этим местом: исправил ли его Glyph и вышло ли при этом настоящее слово. В программном коде правка сомнительна всегда.
+    private func lastWord(before at: Int) -> (fixed: Bool, word: Bool) {
+        var end = at
+        while end > 0, isSpace(end - 1) { end -= 1 }
+        guard let u = undo, u.capital == nil, let last = u.flipped.last, last.lowerBound >= startOfWord(before: end), last.lowerBound < end else { return (false, false) }
+        return (true, code == 0 && slice(last.lowerBound, end) { detector.read($0, as: u.from.other, complete: true) }.known)
+    }
+
+    /// После смены языка не набрано ни одной буквы нового языка: слово кончилось раньше, а дальше только знаки.
+    private func onlySigns(_ r: Range<Int>, _ new: Lang) -> Bool { !strokes[r].contains { detector.isLetter($0, new) } }
+    /// Язык нажали посреди слова, уведомления ещё нет, а набраны одни знаки: «ты⌘,». Судить «тыб» рано, решит уведомление.
+    private var wordOver: Bool {
+        guard awaiting, let m = mark, m > wordStart, m < strokes.count else { return false }
+        return onlySigns(m..<strokes.count, lang.other)
+    }
+
+    /// Нажатые клавиши — истина, а чтений у них три: целиком на новом языке, целиком на прежнем, как набрано.
+    /// Выбирает лучшее и меняет раскладку нажатий. До конца слова — только при явном перевесе.
+    /// Пока на новом языке не набрано ни одной буквы, язык сменили после конца слова. Тогда судится только слово, а знаки за ним,
+    /// хотя бы на другом языке их клавиши и были буквами («ты⌘,» — не «тыб»), остаются на новом языке.
+    private func weigh(_ t: Turn, _ end: Int, final: Bool) {
+        guard !looksSecret(startOfWord(before: t.at)..<end) else { return }
+        let bare = onlySigns(t.at..<end, t.to)
+        if bare, !final { return }
+        let stop = bare ? t.at : end
+        func read(_ a: Int, _ b: Int, _ l: Lang, _ complete: Bool) -> Detector.Reading { slice(a, b) { detector.read($0, as: l, complete: complete) } }
+        func cost(_ r: Detector.Reading) -> Float { r.bits + (r.known && !r.oddCapitals ? 0 : Self.unfamiliar) }
+        let new = read(t.start, stop, t.to, final), old = read(t.start, stop, t.from, final), head = read(t.start, t.at, t.from, true)
+        var n = cost(new), o = cost(old), m: Float
+        var odd: Float = 0                  // так слов из двух языков не составляют
+        if t.fixed, !old.known, !head.known { n -= Self.guessed }
+        for d in t.earlier where d.adjacent { n -= d.delta }        // начало набрано не в той раскладке — тогда понятны и они
+        if !bare {
+            let tail = read(t.at, stop, t.to, final)
+            m = head.bits + tail.bits + Self.seam
+            // Русское окончание приставляют к латинскому имени: «PDFка», «Telegramом». Одна буква — не имя, «стame» и «ukоссарии» — не слова.
+            if t.at - t.start == 1 || (t.from == .ru ? tail.letters > 1 && !new.oddCapitals : tail.letters > Self.ending) { odd = Self.unfamiliar }
+            if !t.fixed, !t.ours { o += Self.against }
+        } else {
+            m = o; o = .infinity
+            n += Self.whole
+            // «боеву⌘ю», «башня⌘х»: язык включил Glyph, а «ю» и «х» на английской раскладке — знаки. Прежнее чтение — только слово из словаря,
+            // а если и без последней буквы это слово, то с запасом: «модель⌘.» — точка, а не «моделью».
+            if t.at < end, t.fixed || t.ours, case let longer = read(t.start, end, t.from, final), longer.known {
+                o = cost(longer) + (head.known ? Self.whole : 0) - strokes[t.at..<end].reduce(0) { $0 + detector.trailing($1, t.to) }
+            }
+        }
+        if !may(t.to) || refused(t.start, stop, t.to) { n = .infinity }
+        if !may(t.from) || refused(t.start, end, t.from) { o = .infinity }
+        if n + (final ? 0 : Self.sure) < min(o, m + odd) { choose(t, end, t.to, t.to) }
+        else if o + (final ? 0 : Self.insist) < min(n, final ? m + odd : m) { choose(t, end, t.from, t.from) }
+        else if final, may(t.from), may(t.to) { choose(t, end, t.from, bare && byHabit(t, strokes[t.at..<end]) ? t.from : t.to) }
+    }
+
+    /// «привет⌘,» — запятая, а не «?»: прежний язык включил Glyph, сменили его по привычке, и слово ещё не кончилось.
+    private func byHabit(_ t: Turn, _ signs: some Sequence<Stroke>) -> Bool {
+        func cost(_ l: Lang) -> Float { signs.reduce(0) { $0 + detector.trailing($1, l) } }
+        return (t.fixed || t.ours) && cost(t.from) < cost(t.to)
+    }
+
+    /// Ставит чтение: до смены языка — `head`, после — `tail`. На языке `tail` человек продолжит печатать.
+    private func choose(_ t: Turn, _ end: Int, _ head: Lang, _ tail: Lang) {
+        let word = startOfWord(before: t.at), start = head == t.to ? spread(word, t.start, in: t.from) : t.start
+        guard strokes[start..<t.at].contains(where: { $0.lang != head }) || strokes[t.at..<end].contains(where: { $0.lang != tail }) else { return }
+        for i in start..<t.at { strokes[i].lang = head }
+        if start == word { for d in t.earlier { for i in d.range { strokes[i].lang = head } } }
+        for i in t.at..<(tail == t.from ? strokes.count : end) { strokes[i].lang = tail }
+        if t.at < end, lang != tail { lang = tail; ours = true; switchedByUs = true }
+        mark = nil; undo = nil
+        guard turn != nil else { return }                       // слово кончилось раньше, чем пришло уведомление
+        turn!.shown = true
+        if t.fixed, head == t.to { locked = true; turn = nil }  // Glyph ошибся, и человек его поправил: больше не трогать
+    }
+
+    private func reread(_ t: Turn, final: Bool, pending: Int) -> Action {
+        if let m = mark, m > t.at { return .none }              // язык нажали второй раз: это приказ, решать больше нечего
+        let start = t.earlier.first?.range.lowerBound ?? wordStart, shown = strokes[start...].map(\.lang)
+        weigh(t, strokes.count, final: final)
+        return redraw(start, shown, pending: pending)
+    }
+
+    /// Конец слова, посреди которого сменили язык.
+    private func finishTurned(_ t: Turn) -> Action {
+        let ahead = !t.fixed && onlySigns(t.at..<strokes.count, t.to)
+        let action = reread(t, final: true, pending: 0)
+        caution = ahead ? 6 : 0
+        note(strokes[t.start].lang)
+        confirm(counting: false)
+        return action == .none ? capitals() : action
+    }
+
+    /// Исправленное слово пользователь просил не трогать.
+    private func refused(_ a: Int, _ b: Int, _ target: Lang) -> Bool {
+        !never.isEmpty && Self.learnable(text(a, b, as: target.other)).map(never.contains) == true
+    }
+
+    /// Правка, после которой экран снова совпадёт с памятью. `shown` — раскладки нажатий с номера `start`, как они на экране.
+    /// `pending` — сколько последних нажатий ещё не дошли до приложения.
+    private func redraw(_ start: Int, _ shown: [Lang], pending: Int) -> Action {
+        let end = strokes.count - pending
+        guard let first = (start..<end).first(where: { detector.layouts.char(strokes[$0], shown[$0 - start]) != detector.layouts.char(strokes[$0], strokes[$0].lang) }) else { return .none }
+        return .edit(Edit(delete: end - first, insert: first..<end, automatic: true))
     }
 
     // MARK: Решение о слове
@@ -274,7 +474,8 @@ public final class Engine {
 
     /// Части слова перед последней, которые тоже набраны не в той раскладке: «gj-vjtve» → «по-моему» целиком,
     /// но «html-cnhfybwf» → только «страница». Возвращает начало куска, который нужно исправить.
-    private func spread(_ from: Int, _ seg: Int) -> Int {
+    private func spread(_ from: Int, _ seg: Int, in l: Lang? = nil) -> Int {
+        let l = l ?? lang
         var start = seg
         while start > from {
             var a = start - 1
@@ -284,23 +485,23 @@ public final class Engine {
             if a == signs { return from }
             if signs - a == 1 {
                 // Одна буква перед дефисом: «e-mail» и «я-то» целиком, но «x-координата» — только второе слово.
-                guard lang == .ru || Self.loneRussian.contains(LanguageModel.letter(detector.layouts.char(strokes[a], .ru), .ru)) else { return start }
+                guard l == .ru || Self.loneRussian.contains(LanguageModel.letter(detector.layouts.char(strokes[a], .ru), .ru)) else { return start }
                 start = a
                 continue
             }
-            if slice(a, signs, { detector.judge($0, current: lang, extra: 0) }).delta <= 0 { return start }
+            if slice(a, signs, { detector.judge($0, current: l, extra: 0) }).delta <= 0 { return start }
             start = a
         }
         return start
     }
 
     /// Похоже на пароль, ключ или артикул: «kT7$hj2», «aB3xQ9». Такое не исправляется и не запоминается.
-    private func looksSecret() -> Bool {
+    private func looksSecret(_ word: Range<Int>? = nil) -> Bool {
         var upper = 0, lower = 0, digits = 0, digitRuns = 0, symbols = 0, ats = 0
         var mixed = false                               // цифры между буквами: «a5b»
         var lettersInRun = false, digitAfterLetter = false, prevDigit = false, firstLetter = true, laterUpper = false
-        let end = strokes.count
-        for i in wordStart..<end {
+        let start = word?.lowerBound ?? wordStart, end = word?.upperBound ?? strokes.count
+        for i in start..<end {
             let s = strokes[i]
             let c = detector.layouts.char(s, .en)
             if detector.isLetterKey(s) {
@@ -315,9 +516,9 @@ public final class Engine {
             } else {
                 prevDigit = false; lettersInRun = false; digitAfterLetter = false
                 switch c {
-                case 0x40 where i > wordStart && i + 1 < end: ats += 1                             // @ в адресе почты
+                case 0x40 where i > start && i + 1 < end: ats += 1                             // @ в адресе почты
                 case 0x21, 0x23, 0x24, 0x25, 0x5E, 0x26, 0x2A, 0x5F, 0x2B, 0x3D:                    // ! # $ % ^ & * _ + =
-                    if i > wordStart && i + 1 < end { symbols += 1 }
+                    if i > start && i + 1 < end { symbols += 1 }
                 default: break
                 }
             }
@@ -360,22 +561,24 @@ public final class Engine {
     private func convert(_ word: Range<Int>, lookBack: Bool, pending: Int) -> Action {
         let old = lang, target = lang.other
         var flipped: [Range<Int>] = []
-        if lookBack {
-            for d in doubts where strokes[d.range.lowerBound].lang == old && word.lowerBound - d.range.lowerBound <= Self.maxLookBack {
-                if d.adjacent || d.delta >= 6 { flipped.append(d.range) }
-            }
-        }
+        if lookBack { flipped = doubtful(before: word.lowerBound).map(\.range) }
         flipped.append(word)
         doubts.removeAll(keepingCapacity: true)
         let first = apply(flipped, target)
         lang = target
-        switchedByUs = true
+        mark = nil
+        switchedByUs = true; ours = true
         flips += 1
         caution = 3
         let end = strokes.count - pending
         undo = Undo(flipped: flipped, end: strokes.count, capital: nil, from: old)
         let begin = min(first, end)
         return .edit(Edit(delete: end - begin, insert: begin..<end, automatic: true))
+    }
+
+    /// Сомнительные слова перед словом с номера `start`. Если оно набрано не в той раскладке, то и они тоже.
+    private func doubtful(before start: Int) -> [Doubt] {
+        doubts.filter { strokes[$0.range.lowerBound].lang == lang && $0.range.upperBound <= start && start - $0.range.lowerBound <= Self.maxLookBack && ($0.adjacent || $0.delta >= 6) }
     }
 
     /// Меняет раскладку нажатий и возвращает место, с которого текст на экране изменится.
@@ -397,6 +600,7 @@ public final class Engine {
         let back = u.from
         let first = apply(u.flipped + [u.end..<strokes.count], back)
         lang = back
+        mark = nil
         undo = nil
         locked = true
         let end = strokes.count - pending
@@ -411,8 +615,9 @@ public final class Engine {
         guard end > 0 else { return .none }
         let start = startOfWord(before: end)
         doubts.removeAll(keepingCapacity: true)
+        mark = nil; turn = nil; before = nil
         caution = 6
-        switchedByUs = false
+        switchedByUs = false; ours = false
 
         if let u = undo, u.end >= start, let last = u.flipped.last, last.lowerBound >= start {
             undo = nil
@@ -565,6 +770,8 @@ public final class Engine {
         firstCaution = 0
         wordStart = max(0, wordStart - cut)
         doubts.removeAll(keepingCapacity: true)
-        undo = nil
+        undo = nil; before = nil; decided = nil
+        if let m = mark { mark = m < cut ? nil : m - cut }
+        if let t = turn { if t.start < cut { turn = nil } else { turn!.start -= cut; turn!.at -= cut; turn!.earlier = [] } }
     }
 }

@@ -17,7 +17,7 @@ func finish() -> Never {
     exit(failures == 0 ? 0 : 1)
 }
 
-func units() { gestures(); states(); badges(); abbreviations(); switching() }
+func units() { gestures(); states(); badges(); abbreviations(); switching(); languageKeys() }
 
 private func gestures() {
     /// Шаг: через сколько секунд после предыдущего, код клавиши, что теперь зажато. Код nil — обычная клавиша или щелчок.
@@ -57,6 +57,9 @@ private func gestures() {
     expect("правый ⌘", run(.rightCommand, [(0, 54, cmd), (0.1, 54, [])]), "convert")
     expect("левый ⌘ вместо правого", run(.rightCommand, [(0, 55, cmd), (0.1, 55, [])]), "")
     expect("клавиша не выбрана", run(.none, option), "")
+    expect("⌘Space правым ⌘ — не жест", run(.rightCommand, [(0, 54, cmd), (0.05, nil, cmd), (0.05, 54, [])]), "")
+    expect("⌃Space — не жест", run(.control, [(0, 59, ctrl), (0.05, nil, ctrl), (0.05, 59, [])]), "")
+    expect("🌐 и Caps Lock — не жесты", run(.option, [(0, 63, .maskSecondaryFn), (0.05, 63, []), (0.05, 57, .maskAlphaShift), (0.05, 57, [])]), "")
 }
 
 private func states() {
@@ -144,4 +147,114 @@ private func switching() {
     // Наша раскладка уже видна, просьб больше нет: дальше любое переключение — человек.
     expect("человек вернул прежнюю сразу после нас", story([0]) { f in f.ask("ru"); f.run(0.05); f.id = "en"; f.notice() }, "ru да 0, человек:en")
     expect("вторая просьба не выполнена — отказ один раз", story([0.03, nil]) { f in f.ask("ru"); f.run(0.005); f.ask("lv") }.components(separatedBy: "нет").count.description, "2")
+}
+
+/// Смена языка с клавиатуры, настоящий путь события через `KeyboardTap`. Ни одно нажатие никуда не отправляется.
+private func languageKeys() {
+    final class Desk {
+        static let model: LanguageModel = {
+            let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            guard let m = LanguageModel(url: root.appendingPathComponent("Resources/model.bin")) else { fatalError("нет модели") }
+            return m
+        }()
+        static let pair: LayoutPair = {
+            guard let en = SystemLayouts.installed(id: "com.apple.keylayout.ABC", lang: .en), let ru = SystemLayouts.installed(id: "com.apple.keylayout.RussianWin", lang: .ru) else { fatalError("нет раскладок") }
+            return LayoutPair(en: en, ru: ru)
+        }()
+        let tap: KeyboardTap, keys = [Lang.en: Desk.pair.en.strokes(lang: .en), .ru: Desk.pair.ru.strokes(lang: .ru)]
+        var screen: [UInt16] = [], system: Lang       // раскладка по мнению программы: буква, которую она поставит сама
+        var asked: [Lang] = [], carriers: [CGEvent] = []
+        init(_ l: Lang) {
+            system = l
+            tap = KeyboardTap(engine: Engine(detector: Detector(model: Desk.model, layouts: Desk.pair), lang: l))
+            tap.onSwitch = { [unowned self] l, n in asked.append(l); system = l; tap.confirm(l, n) }
+        }
+        func feed(_ type: CGEventType, _ e: CGEvent) {
+            let r = tap.rehearse(type, e)
+            for x in r.sent + (r.passed && type == .keyDown ? [e] : []) where x.type == .keyDown { show(x) }
+        }
+        private func show(_ e: CGEvent) {
+            if !e.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) { return }
+            if e.getIntegerValueField(.keyboardEventKeycode) == 51 { if !screen.isEmpty { screen.removeLast() }; return }
+            var n = 0, u = [UniChar](repeating: 0, count: 8)
+            e.keyboardGetUnicodeString(maxStringLength: 8, actualStringLength: &n, unicodeString: &u)
+            screen += u.prefix(n)
+        }
+        func press(_ code: UInt8, shift: Bool = false, _ held: CGEventFlags = [], again: Bool = false) {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)!
+            e.flags = shift ? held.union(.maskShift) : held
+            if again { e.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
+            var c = code == 49 ? 32 : Desk.pair[system].char(code, shift: shift, caps: false)
+            e.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
+            feed(.keyDown, e)
+        }
+        /// Клавиши, которыми этот текст набирают в раскладке `l`, какая бы ни была включена.
+        func type(_ s: String, _ l: Lang) { for c in s.utf16 { if c == 32 { press(49) } else { let k = keys[l]![c]!; press(k.code, shift: k.shift) } } }
+        func modifier(_ code: Int64, _ f: CGEventFlags) {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)!
+            e.type = .flagsChanged; e.flags = f; feed(.flagsChanged, e)
+        }
+        /// Уведомление о новой раскладке. Служебное нажатие, если оно понадобилось, вернётся в `carry`.
+        func notice(_ l: Lang) { system = l; tap.layoutChanged(to: l, byUser: true); carriers += tap.takeSent() }
+        func carry() { let c = carriers; carriers = []; for e in c { feed(.keyDown, e) } }
+        var story: String { "\(String(utf16CodeUnits: screen, count: screen.count))|\(tap.engine.lang)" }
+    }
+    func desk(_ l: Lang, _ steps: (Desk) -> Void) -> String { let d = Desk(l); steps(d); return d.story }
+    let kept: [(String, CGEventFlags, Int)] = [("⌘Space", .maskCommand, 3), ("⌃Space", .maskControl, 3), ("⌃⌥Space", [.maskControl, .maskAlternate], 3), ("⌥Space", .maskAlternate, 0), ("⇧⌥Space", [.maskShift, .maskAlternate], 0)]
+    for (name, f, n) in kept { let d = Desk(.ru); d.type("дом", .ru); d.press(49, f); expect("\(name): в памяти осталось", "\(d.tap.engine.strokes.count)", "\(n)") }
+    do { let d = Desk(.ru); d.type("дом", .ru); d.press(8, .maskCommand); expect("⌘C: память стёрта", "\(d.tap.engine.strokes.count)", "0") }
+
+    // Человек нажал смену языка и печатает, не дожидаясь уведомления.
+    let ways: [(String, (Desk) -> Void)] = [("⌘Space", { $0.press(49, .maskCommand) }), ("⌃Space", { $0.press(49, .maskControl) }),
+                                            ("🌐", { $0.modifier(63, .maskSecondaryFn); $0.modifier(63, []) }), ("Caps Lock", { $0.modifier(57, []) })]
+    for (name, go) in ways {
+        for late in 0...2 {
+            expect("\(name) посреди слова, опоздание \(late)", desk(.ru) { d in
+                d.type("поставил ", .ru); d.type("gi", .en); go(d); d.type(String("thub ".prefix(late)), .en); d.notice(.en); d.carry(); d.type(String("thub ".dropFirst(late)), .en)
+            }, "поставил github |en")
+        }
+    }
+    for late in 0...3 {
+        expect("верное слово, ⌘Space, запятая, опоздание \(late)", desk(.ru) { d in
+            d.type("это не", .ru); d.press(49, .maskCommand); d.type(String(", because ".prefix(late)), .en); d.notice(.en); d.carry(); d.type(String(", because ".dropFirst(late)), .en)
+        }, "это не, because |en")
+    }
+    expect("macOS переключила раскладку раньше уведомления", desk(.ru) { d in
+        d.type("gi", .en); d.press(49, .maskCommand); d.system = .en; d.type("t", .en); d.notice(.en); d.carry(); d.type("hub ", .en)
+    }, "github |en")
+    expect("клавиша обогнала служебное нажатие", desk(.ru) { d in
+        d.type("поставил ", .ru); d.press(49, .maskCommand); d.type("n", .en); d.notice(.en); d.type("o", .en); d.carry(); d.type(" ", .en)
+    }, "поставил no |en")
+    expect("служебное нажатие до программы не доходит", desk(.ru) { d in d.type("дом", .ru); d.press(49, .maskCommand); d.notice(.en); d.carry() }, "дом|en")
+    do {
+        // Между уведомлением и служебным нажатием человек перешёл в другую программу.
+        let d = Desk(.ru); d.type("gi", .en); d.press(49, .maskCommand); d.type("t", .en); d.notice(.en)
+        let shown = d.screen, n = d.carriers.count
+        for e in d.carriers { e.setIntegerValueField(.eventTargetUnixProcessID, value: 4242) }
+        d.carry()
+        expect("служебное нажатие попало в чужое окно: правки нет, память стёрта", "\(n) \(d.screen == shown) \(d.tap.engine.strokes.count) \(d.tap.engine.lang)", "1 true 0 en")
+    }
+    expect("уведомления нет — ничего не меняется", desk(.ru) { d in d.type("до", .ru); d.press(49, .maskCommand); d.type("м ", .ru) }, "дом |ru")
+    expect("второе нажатие языка не сменило — слово решается как обычно", desk(.ru) { d in
+        d.type("gi", .en); d.press(49, .maskCommand); d.notice(.en); d.carry(); d.modifier(57, []); usleep(550_000); d.type("thub ", .en)
+    }, "github |en")
+    expect("уведомление позже 0,5 с — набранное не трогать", desk(.ru) { d in
+        d.type("дом ", .ru); d.press(49, .maskCommand); d.type("он ", .ru); usleep(550_000); d.notice(.en); d.carry()
+    }, "дом он |en")
+    do {
+        let d = Desk(.en); d.type("github", .en); d.type(" ", .en)
+        d.type("ghbdt", .en); d.press(49, .maskCommand); d.notice(.en); d.carry(); d.type("n ", .en)
+        expect("по привычке после правки: слово цело, раскладку просим вернуть", "\(d.story) \(d.asked.map { "\($0)" }.joined(separator: ","))", "github привет |ru ru,ru")
+    }
+
+    // Удержанная клавиша.
+    do {
+        let d = Desk(.en); d.type("ghb", .en); d.press(11, again: true)
+        expect("автоповтор буквы: набранное забыто", "\(d.tap.engine.strokes.count)", "0")
+        d.press(11, again: true); let shown = d.story
+        d.press(27); d.press(27, again: true); expect("автоповтор знака считается", "\(d.tap.engine.strokes.count)", "2")
+        expect("автоповтор буквы проходит в программу", shown, "ghbbb|en")
+        d.type("дом", .ru); let n = d.tap.engine.strokes.count
+        d.press(51); d.press(51, again: true); expect("автоповтор ⌫ стирает", "\(n - d.tap.engine.strokes.count)", "2")
+    }
 }

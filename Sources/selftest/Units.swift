@@ -74,6 +74,139 @@ private func returned() {
     check("отмена после смены раскладки", "\(m.field.string)\(m.engine.lang)", "ghbdtn en")
 }
 
+/// Человек меняет язык сам, сочетанием ⌘Space. `late` — сколько клавиш он успел нажать до уведомления о новой раскладке.
+private func toggles() {
+    /// Набирает `parts` по очереди, каждую букву клавишей её языка; между частями — ⌘Space.
+    func story(_ parts: [String], late: Int = 0, on start: Lang, _ setup: (Typist) -> Void = { _ in }) -> Typist {
+        let t = Typist(model: model, layouts: layouts, start: start)
+        t.start(start); setup(t)
+        for (i, p) in parts.enumerated() {
+            if i > 0 { t.toggle(late: late) }
+            for c in p { t.keys(String(c), Typist.script(c.utf16.first!) ?? .en) }
+        }
+        t.arrive()
+        return t
+    }
+    func shown(_ t: Typist) -> String { "\(t.field.string)|\(t.engine.lang)" }
+    // — 1: само нажатие ничего не меняет
+    var t = typed("прив", on: .en, finish: false)
+    t.engine.willSwitch()
+    check("нажатие ⌘Space не стирает память", t.engine.strokes.count == 4)
+    t.keys("ет ", .ru)
+    check("языка не сменили — слово исправлено как обычно", shown(t), "привет |ru")
+    // — 2: буквы, набранные до уведомления, переводятся безусловно, в том числе через пробел
+    for late in 0...2 {
+        check("перед словом, опоздание \(late)", shown(story(["поставил ", "xq "], late: late, on: .ru)), "поставил xq |en")
+        check("через пробел, опоздание \(late)", shown(story(["поставил ", "a b "], late: late, on: .ru)), "поставил a b |en")
+    }
+    // — 3: слово начато не на том языке
+    for (a, b) in [("g", "ithub "), ("gi", "thub "), ("git", "hub "), ("gith", "ub ")] {
+        for late in 0...2 { check("\(a)⌘Space\(b), опоздание \(late)", shown(story(["поставил \(a)", b], late: late, on: .ru) ), "поставил github |en") }
+    }
+    check("слово из двух букв, затем ⌘Space", shown(story(["open не", " "], on: .en)), "open не |ru")
+    for (a, b) in [("с", "егодня "), ("се", "годня "), ("сего", "дня ")] {
+        for late in 0...2 { check("\(a)⌘Space\(b), опоздание \(late)", shown(story(["open \(a)", b], late: late, on: .en)), "open сегодня |ru") }
+    }
+    check("слово переведено, не дожидаясь пробела", story(["поставил gi", "thub"], on: .ru).field.string, "поставил github")
+    check("часть слова после дефиса", story(["html-ст", "раница "], on: .en).field.string, "html-страница ")
+    for s in ["z-нотации ", "PPP-настройки ", "F-клавиатура "] {
+        let i = s.firstIndex(of: "-")!
+        check("верная часть до дефиса: \(s)", story([String(s[...i]), String(s[s.index(after: i)...])], on: .en).field.string, s)
+    }
+    check("человек вернул язык: дальше слово не трогать", shown(story(["fcn", "tl.fcntl(fd, "], on: .en)), "fcntl.fcntl(fd, |en")
+    check("слово через дефис целиком", story(["по-мо", "ему "], on: .en).field.string, "по-моему ")
+    // — человек сменил язык намеренно
+    for (a, b) in [("PDF", "ка"), ("Telegram", "ом"), ("github", "ом"), ("SQL", "ный"), ("html-", "страница")] {
+        for late in 0...2 { check("смешанное \(a)\(b), опоздание \(late)", shown(story([a, b + " "], late: late, on: .en)), "\(a)\(b) |ru") }
+    }
+    // — Glyph ошибся: «fcn» → «аст», человек вернул английскую
+    for late in 0...2 { check("fcn⌘Spacetl, опоздание \(late)", shown(story(["fcn", "tl "], late: late, on: .en)), "fcntl |en") }
+    // — забыл сменить язык ещё раньше: сомнительные слова перед этим словом набраны не в той раскладке тоже
+    for (a, b) in [("и п", "отом "), ("и по", "том "), ("и пот", "ом "), ("я д", "умаю ")] {
+        for late in 0...2 { check("github \(a)⌘Space\(b), опоздание \(late)", shown(story(["github \(a)", b], late: late, on: .en)), "github \(a)\(b)|ru") }
+    }
+    check("сомнительное слово исправлено вместе со словом, после которого нажали", shown(story(["github и не", " "], late: 0, on: .en)), "github и не |ru")
+    check("plan b, язык сменили перед словом", shown(story(["plan b ", "потом "], on: .en)), "plan b потом |ru")
+    check("plan b, намеренно смешанное слово", shown(story(["plan b PDF", "ка "], on: .en)), "plan b PDFка |ru")
+    t = story(["github и п", "", "отом "], on: .en)
+    check("туда и обратно с сомнительным словом", shown(t), shown(story(["github и потом "], on: .en)))
+    // — слова не из словаря: русская голова с латинским хвостом — не слово, длинный русский хвост — не окончание
+    for (a, b, l) in [("cn", "ame ", Lang.en), ("lps", "tat ", .en), ("rx", "vt ", .en), ("гло", "ссарии ", .ru), ("гл", "оссарии ", .ru), ("за", "деплой ", .ru)] {
+        for late in 0...2 { check("не из словаря \(a)⌘Space\(b), опоздание \(late)", shown(story([(l == .en ? "поставил " : "open ") + a, b], late: late, on: l.other)), "\(l == .en ? "поставил " : "open ")\(a)\(b)|\(l)") }
+    }
+    // — язык включил Glyph, а человек по памяти нажал ещё раз
+    check("нажал в следующем слове", shown(story(["что т", "ы об этом "], on: .en)), "что ты об этом |ru")
+    t = story(["привет"], on: .en); t.toggle(); t.keys(", как дела ", .ru)
+    check("нажал перед запятой", shown(t), "привет, как дела |ru")
+    check("нажал в слове с заглавной внутри", shown(story(["my iPhone and iPa", "d "], on: .ru)), "my iPhone and iPad |en")
+    // — верное слово, ⌘Space и знак: язык сменили ради следующего слова. На русской раскладке «,» и «.» — те же клавиши, что «б» и «ю»
+    let signs = [",", ".", ";", ":", "...", "'", "\"", "!", "?", ")"]
+    for (words, l, next) in [(["ты", "не", "где", "всё", "да", "я", "и", "в", "у", "с", "а", "то", "мы", "к", "ну"], Lang.ru, "because "),
+                             (["we", "is", "it", "a", "to", "not", "the", "all"], .en, "потому ")] {
+        for w in words {
+            for sign in signs {
+                for late in 0...2 {
+                    let t = Typist(model: model, layouts: layouts, start: l)
+                    guard sign.utf16.allSatisfy({ t.keys[l.other]![$0] != nil }) else { continue }
+                    t.start(l)
+                    let before = l == .ru ? "он сказал это " : "he said that "
+                    t.keys(before + w, l); t.toggle(late: late); t.keys(sign + " " + next, l.other); t.arrive()
+                    check("верное \(w)⌘Space\(sign), опоздание \(late)", shown(t), "\(before)\(w)\(sign) \(next)|\(l.other)")
+                }
+            }
+        }
+    }
+    for late in 0...2 {
+        for sign in [",", ".", "..."] { check("пшерги⌘Space\(sign), опоздание \(late)", shown(story(["поставил github", sign + " "], late: late, on: .ru) { $0.engine.autoSwitch = true }), "поставил github\(sign) |en") }
+    }
+    check("после знака пошли буквы: don't", shown(story(["поставил don", "'t "], on: .ru)), "поставил don't |en")
+    t = story(["до"], on: .ru) { $0.engine.autoSwitch = false }
+    t.toggle(late: 1); t.keys("v ", .en)
+    check("автоисправление выключено: правок нет", "\(t.field.string)\(t.corrections)", "дом 0")
+    // — 4: второе нажатие в том же слове — приказ
+    t = story(["поставил githu", "b"], on: .ru)
+    check("повторное нажатие: язык возвращён", shown(t), "поставил github|en")
+    t.toggle(); let ordered = t.field.string; t.keys("ом", .ru)
+    check("второе нажатие — приказ", shown(t), "\(ordered)ом|ru")
+    t.space(); check("приказ держится до конца слова", shown(t), "\(ordered)ом |ru")
+    for late in 0...2 { check("приказ, а слово кончилось раньше уведомления, опоздание \(late)", shown(story(["Л", "s", "п "], late: late, on: .ru)), "Лsп |ru") }
+    // — 5: A→B→A без букв между ними
+    for bounced in ["я ", "я ду", "я дума", "поставил gi", "привет ", "Кшиштоф ка"] {
+        let rest = bounced.hasPrefix("я") ? "маю " : "thub "
+        for start in [Lang.en, .ru] {
+            let plain = story([bounced + rest], on: start), twice = story([bounced, "", rest], on: start)
+            check("туда и обратно: \(bounced)|\(rest) с \(start)", shown(twice), shown(plain))
+        }
+    }
+    // — 6: язык сменили сразу после слова, которое Glyph исправил: осторожности не прибавилось
+    for (fixed, l) in [("github ", Lang.ru), ("привет ", .en)] {
+        var differs = 0
+        for w in dictionary(l, rank: 3, 3...6).prefix(4000) {
+            let s = String(utf16CodeUnits: w, count: w.count) + " "
+            if story([fixed, s], on: l).field.string != fixed + s { differs += 1 }
+        }
+        check("после исправленного «\(fixed)» верное слово цело: испорчено \(differs)", differs == 0)
+    }
+    t = story(["привет ", "yt "], on: .en)
+    check("после исправленного слова следующее судится без лишней осторожности", shown(t), "привет не |ru")
+    // — только по клавише: ни одной правки
+    t = story(["поставил gi", "thub "], late: 2, on: .ru) { $0.engine.mode = .manualOnly }
+    check("только по клавише: правок нет", t.field.string.hasPrefix("поставил пш"))
+    // — терминал: русских букв само не появляется, латиница возвращается
+    check("терминал: git", story(["gi", "t "], late: 1, on: .ru) { $0.engine.mode = .toLatinOnly }.field.string, "git ")
+    check("терминал: латиница неприкосновенна", story(["gh", "bdtn "], late: 1, on: .en) { $0.engine.mode = .toLatinOnly }.field.string.hasPrefix("gh"))
+}
+
+/// Сокращения заглавными: английские, набранные в русской раскладке, исправляются, русские не портятся.
+private func abbreviations() {
+    for w in ["WLAN", "APFS", "DHCP", "RSA", "MDM", "USB", "URL"] {
+        check("сокращение \(w) вслепую", typed("\(w) ", on: .ru, finish: false).field.string, "\(w) ")
+        check("сокращение \(w) верно", typed("\(w) ", on: .en, finish: false).field.string, "\(w) ")
+    }
+    let ru = "НДС МВД ВВП ГОСТ СНИЛС ОСАГО ФИО ИНН КПП ОГРН РЖД ФСБ СМИ ВУЗ ЗАГС ООО ОАО ЗАО ПАО НКО МФЦ ЖКХ МЧС МИД ФНС ФМС ФСО ФСИН СССР РФ США ЕС ООН НАТО СНГ ВТО ДТП ГИБДД ГАИ ПДД ДПС КАСКО ЕГЭ ОГЭ ГИА МГУ СПБГУ МГИМО ВШЭ РАН НИИ КБ ТЗ ТЭЦ АЭС ГЭС ЛЭП АЗС НДФЛ ЕСН ПФР ФОМС ОМС ДМС МРОТ ЦБ РБК ВТБ ТАСС РИА НТВ ТНТ СТС ОРТ МХАТ ГУМ ЦУМ ВДНХ МКАД ТТК КАД ЕКАД ЦКАД БАМ КАМАЗ ВАЗ ГАЗ УАЗ ЗИЛ МАЗ ТВ СМС ПО ОС ЦП ОЗУ ПЗУ ЭВМ АТС СУБД САПР АСУ УЗИ МРТ КТ ЭКГ ВИЧ СПИД ОРВИ ОРЗ ДНК РНК ПЦР БЦЖ АКДС ЧП ЧС ИП ГК УК ТК КОАП ГПК УПК СК ЕГРЮЛ ЕГРН БТИ ЖЭК ТСЖ СНТ ДНТ ИЖС"
+    for w in ru.split(separator: " ") { check("русское сокращение \(w)", typed("это \(w) ", on: .ru, finish: false).field.string, "это \(w) ") }
+}
+
 /// Автозамена, память, раскладки.
 private func rules() {
     // — автозамена подчиняется правилам программы
@@ -244,6 +377,8 @@ func units() {
     endings()
     code()
     returned()
+    toggles()
+    abbreviations()
     rules()
     // — преобразования выделенного текста
     check("смена раскладки", TextTransform.swapLayout("ghbdtn? rfr ltkf&", layouts)?.text ?? "", "привет, как дела?")
@@ -274,10 +409,11 @@ func fuzz(seconds: Double, seed: UInt64) {
         let e = t.engine
         // Правило программы: где нельзя вмешиваться, правок нет, а в терминале русских букв не появляется.
         let changed = t.corrections != fixes
-        if typing, changed, e.mode == .manualOnly || e.mode == .off || (e.mode == .toLatinOnly && before == .en && e.lang == .ru) {
+        if typing, changed, e.mode == .manualOnly || e.mode == .off || (e.mode == .toLatinOnly && before == .en && t.decided == .ru) {
             print("✗ хаос (зерно \(seed), шаг \(steps), \(what)): правка вопреки правилу \(e.mode)"); exit(1)
         }
         fixes = t.corrections; before = e.lang
+        if t.breaches > 0 { print("✗ хаос (зерно \(seed), шаг \(steps), \(what)): правка вопреки правилу \(e.mode)"); exit(1) }
         let n = e.strokes.count
         let mem = e.strokes.map { layouts.char($0) }
         guard t.field.text.count >= n, Array(t.field.text.suffix(n)) == mem else {
@@ -297,7 +433,10 @@ func fuzz(seconds: Double, seed: UInt64) {
             case 55..<75: t.space(); verify("пробел", typing: true)
             case 75..<87: t.backspace(Int.random(in: 1...9, using: &g)); verify("стирание")
             case 87..<93: t.hotkey(); verify("отмена")
-            case 93..<96: t.engine.layoutChanged(to: t.engine.lang.other, byUser: true); verify("раскладка")
+            case 93: t.toggle(); verify("раскладка", typing: true)
+            case 94: t.toggle(late: Int.random(in: 1...4, using: &g)); verify("раскладка с задержкой", typing: true)
+                if Bool.random(using: &g) { for _ in 0...Int.random(in: 0...2, using: &g) { t.press([43, 47, 41, 39, 44].randomElement(using: &g)!, shift: Bool.random(using: &g)); verify("знак после смены", typing: true) } }
+            case 95: t.toggle(late: Int.random(in: 0...2, using: &g)); verify("повторная смена", typing: true); t.toggle(late: Int.random(in: 0...2, using: &g)); verify("повторная смена", typing: true)
             case 96..<98: t.enter(); verify("Enter", typing: true)
             default:
                 t.engine.reset(caution: [0, 2, Engine.midWordCaution].randomElement(using: &g)!)

@@ -21,6 +21,9 @@ func gate() {
         if t.count == 0 { failed = true }
         check("\(name) концы слов, \(t.count)", 100 * Double(t.bad) / Double(t.count), max: max, "%", top(t.samples))
     }
+    if !toggle(show: 3) { failed = true }
+    // Цель — не хуже слепого набора (selftest slip); здесь нынешний результат с запасом в одно слово из 541.
+    if !slips(file: root.appendingPathComponent("exam/chat.txt").path, limit: .max, show: 0, max: [0, 0.93, 0.74, 0.74, 0.93, 1.67]) { failed = true }
     // Посторонняя нагрузка только замедляет, поэтому берётся лучший из трёх замеров.
     let runs = (0..<3).map { _ in timing() }
     check("медиана нажатия", runs.map(\.median).min()!, max: 1.5, "мкс")

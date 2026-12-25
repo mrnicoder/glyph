@@ -85,12 +85,12 @@ flowchart LR
 
 Glyph scores each word with a frequency dictionary and with the probabilities of four-letter sequences. The second part handles names, slang and typos. Everything runs on your Mac, and the model is a single file that is only read.
 
-Measured on version 1.2, on one Mac with Apple Silicon:
+Measured on version 1.2.1, on one Mac with Apple Silicon:
 
 | | Russian | English |
 |---|---:|---:|
 | Correct words spoiled | 0.006 % | 0.007 % |
-| Wrong-layout words left unfixed | 1.25 % | 0.65 % |
+| Wrong-layout words left unfixed | 1.14 % | 0.62 % |
 
 The usual added delay is about 2 ms per key press. Under full CPU load macOS itself can hold key events for up to hundreds of milliseconds, with or without fixes.
 
@@ -121,6 +121,7 @@ What it does not promise:
 ## Good to know
 
 - Undo an automatic fix, and the word goes to Exceptions. Bring the fix back right away, and the word leaves Exceptions.
+- If you switch the layout in the middle of a word, for example with <kbd>⌘</kbd> <kbd>Space</kbd>, Glyph puts the whole word into one language. Mixed words such as “PDFка” stay as typed.
 - After a click in the middle of a text, Glyph does not fix the first two letters on its own, because they may be the end of a word. The word is fixed together with the next one, or when you press <kbd>⌥</kbd>.
 - When a password is shown as dots, macOS usually hides key presses from all apps. The menu bar icon then becomes an outline, and the menu shows the reason. If the password is visible, Glyph may see the key presses like any others.
 - In multi-line snippets a line break is typed as <kbd>⇧</kbd> <kbd>Enter</kbd>, so that a messenger does not send the first line.
@@ -164,7 +165,7 @@ Thanks to the permanent key, macOS treats a new build as the same app and keeps 
 
 ## Status
 
-Version 1.2 was tested on one Mac with Apple Silicon and macOS 27.3. Not tested yet: installation on another Mac, launch after a restart, a real Intel Mac and older macOS versions. The full set of window tests has not been rerun on the latest build. The details are in [`CLAUDE.md`](CLAUDE.md), in Russian.
+Version 1.2.1 was tested on one Mac with Apple Silicon and macOS 27.3. Not tested yet: installation on another Mac, launch after a restart, a real Intel Mac and older macOS versions. The details are in [`CLAUDE.md`](CLAUDE.md), in Russian.
 
 ## Uninstalling
 

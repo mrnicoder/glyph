@@ -119,6 +119,41 @@ func front(_ a: NSRunningApplication) throws {
     pump(1.2); safety.foreign = 0
 }
 
+/// Физическое нажатие: идёт с уровня оборудования, без готовой буквы, её поставит раскладка.
+func hid(_ code: Int, _ down: Bool, _ flags: CGEventFlags = [], type: CGEventType? = nil) {
+    guard CGEvent.tapIsEnabled(tap: safety.port) else { finish(3, "предохранитель выключился") }
+    let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)!
+    if let type { e.type = type }
+    e.flags = flags; e.setIntegerValueField(.eventSourceUserData, value: testMark); e.post(tap: .cghidEventTap)
+}
+/// Настоящее сочетание смены языка: раскладку меняет macOS, а не проверка.
+func cmdSpace() {
+    hid(55, true, .maskCommand, type: .flagsChanged); pump(0.02); hid(49, true, .maskCommand); pump(0.03)
+    hid(49, false, .maskCommand); pump(0.01); hid(55, false, [], type: .flagsChanged)
+}
+/// Набирает «как человек»: клавиши перекрываются, букву ставит раскладка. `manual` — перед словом другого языка жмёт ⌘Space,
+/// `slip` — жмёт его, только когда набрал столько букв этого слова. `wait` — пауза после ⌘Space.
+func human(_ s: String, on start: Lang, gap: Double = 0.06, manual: Bool = false, slip: Int = 0, wait: Double = 0) throws {
+    switcher.select(start); pump(0.6)
+    var intent = start, last = -1, left = -1; let u = Array(s.utf16)
+    func lift() { if last >= 0 { hid(last, false); last = -1 } }
+    for i in 0..<u.count {
+        try checkpoint()
+        if i == 0 || u[i - 1] == 32 {
+            let l = u[i...].prefix(while: { $0 != 32 }).lazy.compactMap { LanguageModel.letter($0, .en) != 0 ? Lang.en : LanguageModel.letter($0, .ru) != 0 ? .ru : nil }.first ?? intent
+            if l != intent { if slip > 0 { left = slip } else if manual { lift(); cmdSpace(); pump(wait) } }
+            intent = l
+        }
+        if left == 0 { lift(); cmdSpace(); pump(wait) }
+        left -= left >= 0 ? 1 : 0
+        let k = u[i] == 32 ? nil : keysOf[intent]![u[i]]!, code = k.map { Int($0.code) } ?? 49
+        hid(code, true, k?.shift == true ? .maskShift : []); pump(gap * 0.4)
+        if last != code { lift() }
+        last = code; pump(gap * 0.6)
+    }
+    lift(); pump(0.8); try checkpoint()
+}
+
 func browser(_ name: String, _ path: String) throws {
     let out = work.appendingPathComponent("value.txt"); try? FileManager.default.removeItem(at: out)
     let py = work.appendingPathComponent("s.py"), port = 47000 + Int(getpid() % 900)
@@ -141,6 +176,12 @@ func browser(_ name: String, _ path: String) throws {
     func clear() { send(80); pump(0.3) }
     for (s, l) in [("привет, как дела? ", Lang.en), ("hello, how are you? ", .ru), ("в Figma лежит макет ", .en)] { clear(); try type(s, on: l); expect(name, value(), s) }
     clear(); try type("привет ", on: .en); try option(); expect("\(name), ⌥ отменяет", value(), "ghbdtn "); try option(); expect("\(name), ⌥ возвращает", value(), "привет ")
+    // Как человек: забыл сменить язык; сменил ⌘Space перед словом и печатает сразу; спохватился посреди слова.
+    let mixed = "сегодня поставил github и потом figma опять сломалась ", plain = "открой settings и проверь layout перед тем как писать "
+    clear(); try human(plain, on: .ru); expect("\(name), забыл сменить язык", value(), plain)
+    for w in [0.0, 0.03, 0.06] { clear(); try human(plain, on: .ru, manual: true, wait: w); expect("\(name), ⌘Space перед словом, через \(Int(w * 1000)) мс", value(), plain) }
+    // После 2 клавиш нажатие попало бы между «b» и «потом»: от «plan b» это не отличить, и слово намеренно не трогается.
+    for k in [1, 3, 4, 5] { clear(); try human(mixed, on: .ru, slip: k, wait: 0.15); expect("\(name), ⌘Space после \(k) букв", value(), mixed) }
     // Выделенный текст: настоящий буфер обмена, его содержимое должно вернуться.
     let had = NSPasteboard.general.string(forType: .string)
     clear(); try type("привет мир", on: .ru); send(79); pump(0.3); try option(); expect("\(name), выделенный текст", value(), "ghbdtn vbh")
