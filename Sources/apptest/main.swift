@@ -67,6 +67,10 @@ func send(_ code: Int, _ flags: CGEventFlags = [], type: CGEventType? = nil) {
 func checkpoint() throws {
     if safety.foreign > 0 { throw Stop(why: "вы что-то нажали") }
     if NSWorkspace.shared.frontmostApplication?.processIdentifier != safety.allowed { throw Stop(why: "окно потеряло фокус") }
+    // Программа впереди и программа, куда идут клавиши, — не всегда одно и то же: однажды пять букв ушли в чужой терминал.
+    var v: CFTypeRef?, pid: pid_t = -1
+    if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &v) == .success, let v { AXUIElementGetPid(v as! AXUIElement, &pid) }
+    if pid != safety.allowed { throw Stop(why: "клавиши идут не в тестовое окно") }
 }
 func waitIdle() -> Bool {
     let end = Date().addingTimeInterval(120)
@@ -157,17 +161,23 @@ func human(_ s: String, on start: Lang, gap: Double = 0.06, manual: Bool = false
 
 func browser(_ name: String, _ path: String) throws {
     let out = work.appendingPathComponent("value.txt"); try? FileManager.default.removeItem(at: out)
+    // Сервер отвечает параллельно: браузер держит и пустые соединения, а на них обычный HTTPServer замирает. Номер — чтобы старый текст не затёр новый.
     let py = work.appendingPathComponent("s.py"), port = 47000 + Int(getpid() % 900)
     try! """
-    import http.server,sys
+    import http.server,sys,threading
+    L=threading.Lock();last=0
     P='''<meta charset=utf-8><title>Проверка Glyph</title><h3>Проверка Glyph, несколько секунд</h3><textarea id=t autofocus rows=4 cols=50></textarea><script>
-    t.oninput=()=>fetch('/v',{method:'POST',body:t.value});onkeydown=e=>{if(e.code=='F19'){t.value='';t.focus();t.oninput()}if(e.code=='F18'){t.select()}};t.focus();fetch('/v',{method:'POST',body:'готово'})</script>'''.encode()
+    let n=0;const say=v=>fetch('/'+(++n),{method:'POST',body:v});t.oninput=()=>say(t.value);onkeydown=e=>{if(e.code=='F19'){t.value='';t.focus();t.oninput()}if(e.code=='F18'){t.select()}};t.focus();say('готово')</script>'''.encode()
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(s): s.send_response(200);s.send_header('Content-Type','text/html');s.end_headers();s.wfile.write(P)
         def do_POST(s):
-            d=s.rfile.read(int(s.headers['Content-Length']));open(sys.argv[2],'wb').write(d);s.send_response(204);s.end_headers()
+            global last
+            d=s.rfile.read(int(s.headers['Content-Length']));k=int(s.path[1:])
+            with L:
+                if k>last: last=k;open(sys.argv[2],'wb').write(d)
+            s.send_response(204);s.end_headers()
         def log_message(s,*a): pass
-    http.server.HTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()
+    http.server.ThreadingHTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()
     """.write(to: py, atomically: true, encoding: .utf8)
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/python3"); p.arguments = ["-I", "-X", "utf8", py.path, "\(port)", out.path]; try p.run(); server = p; pump(0.8)
     func value() -> String { (try? String(contentsOf: out, encoding: .utf8)) ?? "<нет>" }
@@ -205,6 +215,8 @@ func selection(_ name: String, _ value: () -> String) throws {
         log.append("\(at) буфер №\(number)\(ours ? ", правка" : "")"); if held, !ours { back = t }; held = ours
     }
     expect("\(name), выделенный текст", value(), "ghbdtn vbh")
+    // Номер записи меняется раньше, чем в буфере появляется содержимое: сразу после смены он бывает пуст.
+    let filled = Date().addingTimeInterval(1); while board.types?.isEmpty != false, Date() < filled { pump(0.005) }
     expect("\(name), буфер обмена", board.string(forType: .string) == had ? "прежний" : "изменён", "прежний")
     if let edited, let back { print(String(format: "  правка через %.2f с, буфер вернулся через %.2f с", edited, back)) } else { print("  " + log.joined(separator: "; ")) }
 }

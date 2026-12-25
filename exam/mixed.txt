@@ -1,0 +1,117 @@
+# Слова одного языка внутри фраз на другом, а между ними предлоги и союзы. Написано до правила, для проверки.
+# Русские фразы с английскими словами.
+используем react и vue и docker для сборки
+мы ставим docker и redis, postgres и nginx на сервер
+github в chrome и firefox на linux
+перенеси layout в settings и header на dashboard
+api и sdk для windows и linux
+docker к kubernetes от google по api
+файл из figma в photoshop с layers и masks
+backend на python с redis и у frontend на react
+я ставлю slack и zoom, а discord и skype удаляю
+проверь login в safari, chrome и opera
+подключи stripe к shopify и paypal к woocommerce
+перейди с angular на react и с webpack на vite
+разница между http и https, tcp и udp
+напиши tests к backend и frontend
+скачай dataset с kaggle и model с huggingface
+добавь button и input в form, а footer убери
+у google и apple разные guidelines
+отправь invoice в telegram или на email
+сравни iphone с samsung и pixel
+notion, slack и trello у нас в одном workspace
+спроси у chatgpt и claude о docker и kubernetes
+мне нужен macbook с touchpad и монитор с usb и hdmi
+курс о python и javascript для junior и middle
+в github и gitlab есть issues и wiki
+поменяй font в header и color в footer
+он знает java и kotlin, а swift и rust учит
+настрой webhook с github к slack
+залей build в testflight, а потом в appstore
+кто отвечает за marketing и sales в startup?
+spotify и netflix не работают у google pixel
+статья о blockchain и bitcoin в forbes
+закажи pizza и sushi, а cola и coffee есть
+импорт csv в excel и json в mongodb
+почини bug в checkout и в profile
+я слушаю rammstein и metallica, а он coldplay и muse
+включи bluetooth и wifi в settings
+нужен designer с figma и photoshop
+синхронизируй calendar с outlook и google
+у facebook и instagram один owner
+перепиши script с bash на python
+открой terminal и запусти npm и node
+скинь link к meeting и password к zoom
+добавил sidebar, header и footer в layout
+разверни staging и production у amazon
+поставь vpn и proxy к browser
+мы сравнили mysql и postgres, redis и memcached
+для frontend и backend нужны linter и formatter
+текст о marketing, sales и branding
+логи из nginx в grafana и prometheus
+обнови node, npm и yarn до latest
+она ведёт stream на twitch и youtube
+скопируй file с desktop в downloads
+задача о refactoring и testing в jira
+в adobe и figma есть plugins и templates
+верни old design и new logo
+билеты на booking и airbnb, а такси в uber
+у react и vue похожий syntax
+отдай task к designer, а review к developer
+не работает copy и paste в word и excel
+поищи tutorial о css и html на youtube
+купи vitamin c и omega в аптеке
+возьми кабель usb c и adapter к macbook
+сначала plan a, а потом plan b и release
+docker ставится за 5 минут, а kubernetes за 3 часа
+привези 3 шт keyboard и 2 шт mouse
+я залью fix в github, ща посмотрю logs
+он сменил playstation на xbox, а у nintendo купил switch
+собери release, залей в store и напиши в support
+это не feature, а bug в api
+у linux и windows разный shell
+# Английские фразы с русскими словами.
+the settings и the layout
+the слово in текст on экран at работа
+i think окно of дом to улица
+the word дом in the text
+add молоко and хлеб to the list
+translate кошка and собака into english
+send привет to мама and папа
+the город of москва is big
+we live in москва by the река
+the price of хлеб in магазин is high
+put сахар in чай, and молоко in кофе
+he works at завод in сибирь
+the names of улица and площадь on the map
+what is the plural of окно or дом?
+she said спасибо to бабушка at ужин
+the taste of борщ, and the smell of хлеб
+a photo of кремль in зима
+the meaning of любовь in песня
+open файл, copy текст and save
+write привет, or пока if you leave
+we met by озеро at закат
+is it книга or журнал?
+the end of сказка is sad
+my friend from школа to институт
+the button сохранить is in меню
+use слово as глагол
+the letter from бабушка, in конверт
+drink чай with лимон or мёд
+the word время of год
+the song катюша by оркестр is old
+look at картина of художник in музей
+the map of россия and украина in атлас
+we need сыр, масло and колбаса
+go to рынок or магазин by трамвай
+the hero of роман, or of повесть
+i read достоевский in оригинал
+he is писатель, not поэт
+the sound of дождь in лес
+tell дедушка we are at вокзал
+the color of небо at утро
+we call it дача, as in книга
+put шапка on голова if мороз
+the river волга is in россия
+the first letter of алфавит is а

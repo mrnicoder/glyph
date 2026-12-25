@@ -197,6 +197,60 @@ private func toggles() {
     check("терминал: латиница неприкосновенна", story(["gh", "bdtn "], late: 1, on: .en) { $0.engine.mode = .toLatinOnly }.field.string.hasPrefix("gh"))
 }
 
+/// Короткие служебные слова между словами другого языка.
+private func links() {
+    // — вслепую, с любой раскладки: язык по ходу фразы меняет только Glyph
+    for s in ["используем react и redis и docker для сборки", "мы ставим docker и redis, postgres и nginx на сервер", "перенеси layout в settings и header на dashboard",
+              "the слово in текст on экран at работа", "i think окно of дом to улица",
+              "файл из figma в photoshop с layers и masks", "backend на python с redis и у frontend на react",
+              "говорим docker о kubernetes, react а angular", "ставим docker и, если надо, redis"] {
+        for l in [Lang.en, .ru] { check("между словами, начиная с \(l): \(s)", typed("\(s) ", on: l, finish: false).field.string, "\(s) ") }
+    }
+    // — известная ошибка: «vue» и «мгу» — одни клавиши и почти равные частоты (перевес 1,5 бита), так же и в «установи vue». Служебные слова верны
+    for l in [Lang.en, .ru] { check("vue после «и», начиная с \(l)", typed("используем react и vue и docker для сборки ", on: l, finish: false).field.string, "используем react и мгу и docker для сборки ") }
+    // — русского в строке ещё не было: слово исправляется, если английскую включил Glyph, и остаётся, если человек
+    for (s, kept) in [("github в chrome и firefox на linux ", "github d chrome b firefox на linux "), ("api и sdk для windows и linux ", "api b sdk для windows и linux "),
+                      ("docker к kubernetes от google по api ", "docker r kubernetes от google по api "), ("the settings и the layout ", "the settings b the layout ")] {
+        check("английскую включил Glyph: \(s)", typed(s, on: .ru, finish: false).field.string, s)
+        check("английскую включил человек: \(s)", typed(s, on: .en, finish: false).field.string, kept)
+    }
+    // — задним числом меняется только слово вплотную перед исправленным
+    check("vitamin c не вплотную", typed("vitamin c tablets потом ", on: .en, finish: false).field.string, "vitamin c tablets потом ")
+    // — язык включил человек: набранное верно
+    for s in ["plan b ", "vitamin c ", "usb c ", "vitamin c, usb c and plan b "] { check("английскую включил человек: \(s)", typed(s, on: .en, finish: false).field.string, s) }
+    for s in ["3 шт ", "ща приду ", "купил 3 шт ", "я ща приду "] { check("русскую включил человек: \(s)", typed(s, on: .ru, finish: false).field.string, s) }
+    for s in ["сначала plan b ", "купи vitamin c ", "кабель usb c и plan b ", "open 3 шт ", "please open ща приду "] {
+        for l in [Lang.en, .ru] {
+            let t = Typist(model: model, layouts: layouts, start: l); t.start(l)
+            _ = t.type(s, switching: true, finish: false)
+            check("человек сам меняет язык, начиная с \(l): \(s)", t.field.string, s)
+        }
+    }
+    // — русский вслепую с английской: английского в строке нет, «шт» и «ща» не трогать
+    for s in ["купил 3 шт ", "потом ща приду "] { check("русская строка: \(s)", typed(s, on: .en, finish: false).field.string, s) }
+    // — в программе уведомление о раскладке, которую включил сам Glyph, приходит без нажатия ⌘Space, но тоже «от человека»
+    var t = typed("используем react", on: .en, finish: false)
+    t.engine.layoutChanged(to: .en, byUser: true); t.space(); t.engine.layoutChanged(to: .en, byUser: true); _ = t.type("и ", switching: false, finish: false)
+    check("эхо своей смены раскладки", t.field.string, "используем react и ")
+    // — человек нажал ⌘Space, а Glyph успел включить тот же язык раньше уведомления: это выбор человека
+    t = typed("используем react", on: .en, finish: false)
+    t.engine.willSwitch(); t.engine.layoutChanged(to: .en, byUser: true); t.space(); _ = t.type("b ", switching: false, finish: false)
+    check("человек выбрал тот же язык", t.field.string, "используем react b ")
+    // — Glyph взял правку назад: раскладка снова та, что включил человек
+    t = typed("open fcntl b ", on: .en, finish: false)
+    check("после взятой назад правки", t.field.string, "open fcntl b ")
+    // — ⌥ отменяет, возвращает и запоминает, как любую другую правку
+    for (s, raw) in [("используем react и ", "используем react b "), ("the слово in ", "the слово шт ")] {
+        t = typed(s, on: .en, finish: false); let l = t.engine.lang
+        t.hotkey(); check("⌥ отменяет: \(s)", "\(t.field.string)\(t.engine.lang)", "\(raw)\(l.other)")
+        check("⌥ запоминает: \(s)", t.engine.never == [raw.split(separator: " ").last.map(String.init)!])
+        t.hotkey(); check("⌥ возвращает: \(s)", "\(t.field.string)\(t.engine.lang)", "\(s)\(l)")
+    }
+    // — где вмешиваться нельзя
+    check("только по клавише", typed("react и ", on: .ru, { $0.engine.mode = .manualOnly }, finish: false).field.string, "куфсе и ")
+    check("терминал: русских букв не прибавилось", typed("cat b ", on: .ru, { $0.engine.mode = .toLatinOnly }, finish: false).field.string, "cat b ")
+}
+
 /// Сокращения заглавными: английские, набранные в русской раскладке, исправляются, русские не портятся.
 private func abbreviations() {
     for w in ["WLAN", "APFS", "DHCP", "RSA", "MDM", "USB", "URL"] {
@@ -378,6 +432,7 @@ func units() {
     code()
     returned()
     toggles()
+    links()
     abbreviations()
     rules()
     // — преобразования выделенного текста

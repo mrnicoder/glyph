@@ -213,7 +213,7 @@ public final class Detector {
         }
         if !alt.known {
             // Незнакомое слово должно хотя бы походить на слово: случайный набор букв лучше оставить как есть.
-            if !alt.abbreviation, alt.gibberish { return Verdict(delta: 0, needed: 99, keepLast: 0, letters: alt.letters, gibberish: junk) }
+            if !alt.abbreviation, alt.gibberish { return Verdict(delta: min(0, cur.bits - alt.bits), needed: 99, keepLast: 0, letters: alt.letters, gibberish: junk) }
             need += alt.abbreviation ? 6 : Self.unknownFinal
         }
         else if alt.abbreviation, alt.letters >= 3, !cur.known {

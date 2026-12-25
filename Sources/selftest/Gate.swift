@@ -16,6 +16,13 @@ func gate() {
         if r.words == 0 { failed = true }
         check("\(file) \(how), \(r.words) слов", r.percent, max: max, "%", top(r.samples))
     }
+    // Фразы на двух языках сразу. Пороги — нынешний результат с запасом в одно слово.
+    for (how, max, links) in [("right", 0.0, [Lang.ru: 0.0, .en: 0.0]), ("wrong", 1.95, [.ru: 4.77, .en: 5.18]), ("own", 2.2, [.ru: 5.45, .en: 6.9])] {
+        let r = measure(file: root.appendingPathComponent("exam/mixed.txt").path, how: how, limit: .max)
+        if r.words == 0 || r.links.values.contains(where: { $0.count == 0 }) { failed = true }
+        check("mixed \(how), \(r.words) слов", r.percent, max: max, "%", top(r.samples))
+        for (l, name) in [(Lang.ru, "русские"), (.en, "английские")] { check("mixed \(how), короткие \(name), \(r.links[l]!.count)", r.linkPercent(l), max: links[l]!, "%") }
+    }
     for (l, name, max) in [(Lang.ru, "русские", 0.1), (.en, "английские", 0.07)] {
         let t = tails(l, caution: Engine.midWordCaution, words: 4000)
         if t.count == 0 { failed = true }
