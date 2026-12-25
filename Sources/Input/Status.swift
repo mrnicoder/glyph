@@ -66,9 +66,9 @@ public struct Facts {
     }
 }
 
-/// Значок в строке меню вместе с подсказкой и описанием для VoiceOver.
+/// Значок в строке меню вместе с описанием для VoiceOver.
 public struct Badge: Equatable {
-    public let label: String, filled: Bool, hint: String, voice: String
+    public let label: String, filled: Bool, voice: String
 
     public init(_ s: AppState, _ l: Lang?) {
         switch s {
@@ -79,7 +79,6 @@ public struct Badge: Equatable {
         filled = s == .working
         let text = s.text.prefix(1).lowercased() + s.text.dropFirst()
         let language = l == .ru ? "русская" : l == .en ? "английская" : "другая"
-        hint = "Glyph: \(text)"
         voice = "Glyph, раскладка \(language), \(text)"
     }
 }

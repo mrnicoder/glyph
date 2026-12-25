@@ -33,7 +33,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
         guard new != shown, let b = item.button else { return }
         shown = new
         b.image = Self.image(new)
-        b.toolTip = new.hint
+        // Подсказки (toolTip) нет намеренно: под нагрузкой macOS показывает её уже после ухода курсора, и она висит на экране.
         b.setAccessibilityLabel(new.voice)
     }
 

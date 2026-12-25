@@ -190,9 +190,23 @@ func expectSoon(_ what: String, _ got: () -> String, _ want: String) {
     while got() != want, Date() < end { pump(0.05) }
     expect(what, got(), want)
 }
+/// Прежнее содержимое буфера, которое отдают по просьбе; `during` выполняется, пока его ждут.
+final class SlowProvider: NSObject, NSPasteboardItemDataProvider {
+    private let during: () -> Void
+    private(set) var asked = 0
+    init(_ during: @escaping () -> Void) { self.during = during }
+    func pasteboard(_ b: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        asked += 1
+        item.setString("прежнее содержимое", forType: type)
+        during()
+    }
+}
 func inSelection() {
     win.makeFirstResponder(textView)
-    let editor = SelectionEditor(tap: tap, board: board) { layouts }
+    var beforePaste: (() -> Void)?      // выполнить, когда ответ на ⌘C уже принят, а ⌘V ещё не послан
+    var swapped = 0
+    let editor = SelectionEditor(tap: tap, board: board) { beforePaste?(); return layouts }
+    editor.onSwapped = { _ in swapped += 1 }
     tap.onSelection = { g in DispatchQueue.main.async { editor.run(g) } }
     let option: [(Int, CGEventFlags)] = [(58, .maskAlternate), (58, [])]
     func select(_ s: String) {
@@ -245,6 +259,11 @@ func inSelection() {
     select(""); modifier(58, .maskAlternate); pump(0.2); click()
     board.clearContents(); board.setString("скопировал мышью", forType: .string); pump(2)
     expect("скопированное мышью в окне ожидания не затёрто", board.string(forType: .string) ?? "пусто", "скопировал мышью")
+    for (what, act) in [("⌘⇧C", { post(8, with: [.maskCommand, .maskShift]) }), ("Enter", { post(36, char: 13) })] as [(String, () -> Void)] {
+        select(""); modifier(58, .maskAlternate); pump(0.2); act(); pump(0.1)
+        board.clearContents(); board.setString("скопировал сам", forType: .string); pump(2)
+        expect("\(what) в окне ожидания, скопированное не затёрто", board.string(forType: .string) ?? "пусто", "скопировал сам")
+    }
 
     // Ответ на ⌘C опоздал, а человек уже продолжил работу: вставки нет. После клавиши буфер возвращён, после щелчка его не трогаем.
     func soon(_ what: String, _ want: String) { expectSoon(what, { "\(pastes) \(textView.string) | \(board.string(forType: .string) ?? "пусто")" }, want) }
@@ -257,6 +276,47 @@ func inSelection() {
     afterCopy = { afterCopy = nil; post(124, char: 0xF703); Thread.sleep(forTimeInterval: 0.05) }
     modifier(58, .maskAlternate); pump(2)
     soon("клавиша сразу после ответа на ⌘C", "0 ghbdtn | прежнее содержимое")
+    // Главный поток занят, и об отмене он узнаёт поздно: решать должен поток перехвата.
+    let key = { post(124, char: 0xF703); Thread.sleep(forTimeInterval: 0.05) }
+    for n in 1...10 {
+        pastes = 0; swapped = 0; select("ghbdtn")
+        afterCopy = { afterCopy = nil; key() }
+        modifier(58, .maskAlternate); pump(0.5)
+        soon("клавиша после ответа на ⌘C, раз \(n)", "0 ghbdtn | прежнее содержимое")
+        expect("и раскладка прежняя", "\(swapped)", "0")
+        select("ghbdtn")
+        beforePaste = { beforePaste = nil; key() }
+        modifier(58, .maskAlternate); pump(0.5)
+        soon("клавиша перед самым ⌘V, раз \(n)", "0 ghbdtn | прежнее содержимое")
+        expect("и раскладка прежняя", "\(swapped)", "0")
+    }
+    // Человек сам вырезал или скопировал, пока главный поток занят: весть о его нажатии приходит позже, чем видна запись в буфере.
+    let cut = { (text: String) in
+        post(7, with: .maskCommand); Thread.sleep(forTimeInterval: 0.05)
+        board.clearContents(); board.setString(text, forType: .string)
+    }
+    for n in 1...5 {
+        for (what, text) in [("⌘X после ответа на ⌘C", "вырезал сам"), ("то же, но преобразовать нечего", "123")] {
+            pastes = 0; swapped = 0; select("ghbdtn")
+            afterCopy = { afterCopy = nil; Thread.sleep(forTimeInterval: 0.03); cut(text) }
+            modifier(58, .maskAlternate); pump(2)
+            expect("\(what), раз \(n)", "\(pastes) \(swapped) \(textView.string) | \(board.string(forType: .string) ?? "пусто")", "0 0 ghbdtn | \(text)")
+        }
+        // Прежний буфер отдают медленно, и ⌘X приходится на его чтение. Вырезанного в окне уже нет, на ⌘C оно не ответит.
+        pastes = 0; swapped = 0; select("ghbdtn")
+        let slow = SlowProvider { textView.string = ""; cut("вырезал сам") }, item = NSPasteboardItem()
+        item.setDataProvider(slow, forTypes: [.string]); board.clearContents(); board.writeObjects([item])
+        modifier(58, .maskAlternate); pump(2)
+        expect("⌘X, пока читается прежний буфер, раз \(n)", "\(slow.asked) \(pastes) \(swapped) \(textView.string) | \(board.string(forType: .string) ?? "пусто")", "1 0 0  | вырезал сам")
+    }
+    // Перехват выключен, служебное нажатие пропало: вставки нет, а буфер через 10 с возвращён.
+    pastes = 0; swapped = 0; select("ghbdtn")
+    beforePaste = { beforePaste = nil; tap.stop() }
+    modifier(58, .maskAlternate); pump(8)
+    expect("служебное нажатие пропало, 8 с: вставка ещё ждёт", board.string(forType: .string) ?? "пусто", "привет")
+    pump(3); beforePaste = nil           // помешала защита ввода — ловушка не должна сработать в чужой проверке
+    soon("через 10 с буфер возвращён", "0 ghbdtn | прежнее содержимое")
+    expect("и раскладка прежняя, перехват снова включён", "\(swapped) \(tap.start(.process(getpid())))", "0 true")
     // Второй жест, пока первый ещё ждёт свой ответ: выполняется после, и чужой ответ ему не достаётся.
     // Был щелчок, поэтому опоздавший ответ первого («ghbdtn») считается буфером человека: его второй жест и возвращает.
     copyDelay = 1; pastes = 0; select("ghbdtn"); modifier(58, .maskAlternate); pump(0.2); click()

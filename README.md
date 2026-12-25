@@ -116,10 +116,11 @@ What it does not promise:
 - Glyph sees key presses and types by itself. It could not fix text otherwise. The source code, not the kernel, shows that it types only fixes and snippets, and presses ⌘C, ⌘V and ⇧← to work with selected text. All typing goes through `press` in [`KeyboardTap.swift`](Sources/Input/KeyboardTap.swift).
 - The kernel does let Glyph open addresses through the system, because the button that opens System Settings needs it. `verify.sh` checks the source code to make sure that this is the only address. That check covers an app built from this folder.
 - To convert selected text, Glyph copies it through the shared clipboard and then puts back what was there, usually after two seconds and after up to ten if the app is slow. During that time a clipboard manager or Apple's Universal Clipboard may see the text.
-- If you click before the app answers the copy command, Glyph leaves the clipboard alone, so that it does not overwrite something you have just copied. The price is that the selected text may stay in the clipboard instead of what was there before.
+- If you click, press <kbd>Enter</kbd> or use any shortcut with <kbd>⌘</kbd> or <kbd>⌃</kbd> before the app answers the copy command, Glyph leaves the clipboard alone, so that it does not overwrite something you have just copied. The price is that the selected text may stay in the clipboard instead of what was there before.
 
 ## Good to know
 
+- While an app keeps secure input on (in a password field, sometimes without one), Glyph sees no keys and fixes nothing. It leaves the word you were typing at that moment as it is, and fixes the next one as usual.
 - Undo an automatic fix, and the word goes to Exceptions. Bring the fix back right away, and the word leaves Exceptions.
 - If you switch the layout in the middle of a word, for example with <kbd>⌘</kbd> <kbd>Space</kbd>, Glyph puts the whole word into one language. Mixed words such as “PDFка” stay as typed.
 - After a click in the middle of a text, Glyph does not fix the first two letters on its own, because they may be the end of a word. The word is fixed together with the next one, or when you press <kbd>⌥</kbd>.
@@ -165,7 +166,7 @@ Thanks to the permanent key, macOS treats a new build as the same app and keeps 
 
 ## Status
 
-Version 1.2.1 was tested on one Mac with Apple Silicon and macOS 27.3. Not tested yet: installation on another Mac, launch after a restart, a real Intel Mac and older macOS versions. The details are in [`CLAUDE.md`](CLAUDE.md), in Russian.
+Version 1.2.2 was tested on one Mac with Apple Silicon and macOS 27.3. Not tested yet: installation on another Mac, launch after a restart, a real Intel Mac and older macOS versions. The details are in [`CLAUDE.md`](CLAUDE.md), in Russian.
 
 ## Uninstalling
 

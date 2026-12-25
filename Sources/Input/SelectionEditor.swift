@@ -15,18 +15,23 @@ public final class SelectionEditor {
 
     /// Послан ⌘C, ждём ответа.
     private final class Copying {
-        let sent = SelectionEditor.now
+        /// Когда послан ⌘C: прежний буфер перед этим мог читаться долго.
+        var sent = SelectionEditor.now
         /// Человек продолжил работу: выделения, о котором он просил, может уже не быть. Вставки не будет, но ответ ещё придёт.
         var cancelled = false
-        /// Он мог скопировать что-то сам, клавишами или мышью: буфер теперь его.
+        /// Он мог скопировать что-то сам — сочетанием с ⌘ или ⌃, клавишей Enter или мышью в меню: буфер теперь его.
         var mayBeCopiedByUser = false
         /// Жест, сделанный после отмены. Ждёт, чтобы ему не достался чужой ответ.
         var next: Gesture?
     }
 
-    /// Послан ⌘V: в буфере наш текст, `saved` — то, что вернём.
+    /// Попросили вставить: в буфере наш текст, `saved` — то, что вернём.
     private final class Held {
-        let saved: [Item], promise: Promise, number: Int, sent = SelectionEditor.now
+        let saved: [Item], promise: Promise, number: Int
+        /// Когда попросили вставить, а после ответа перехвата — когда послан ⌘V.
+        var sent = SelectionEditor.now
+        /// Ответ перехвата: false — человек успел что-то нажать, вставки не будет. nil — ответа ещё нет.
+        var pasted: Bool?
         init(_ saved: [Item], _ promise: Promise, _ number: Int) { self.saved = saved; self.promise = promise; self.number = number }
     }
 
@@ -59,15 +64,16 @@ public final class SelectionEditor {
         tap.watchUser { mayCopy in
             DispatchQueue.main.async { job.cancelled = true; job.next = nil; if mayCopy { job.mayBeCopiedByUser = true } }
         }
-        tap.perform { [tap] in tap.engine.reset() }                         // текст сейчас изменится не с клавиатуры
+        tap.perform { [tap] in tap.engine.reset(blind: tap.engine.inBlindWord) }      // текст сейчас изменится не с клавиатуры
         let before = board.changeCount
         let inherited = previous?.number == before ? previous : nil
         let saved = inherited?.saved ?? Self.snapshot(board)
         tap.shortcut(8, .maskCommand)                                       // ⌘C
-        poll { [self] in
-            let copied = board.changeCount
-            let late = Self.now - job.sent >= (job.cancelled ? Self.lateReply : Self.copyPatience)
-            // Изменился, но пуст — программа ещё пишет в него. Ответы человеку и нам не различить, поэтому после его ⌘C или щелчка ждём до конца.
+        job.sent = Self.now
+        pollReply { [self] copied, seen in
+            guard board.changeCount == copied else { return false }         // за время круга буфер изменился: посмотреть заново
+            let late = seen - job.sent >= (job.cancelled ? Self.lateReply : Self.copyPatience)
+            // Изменился, но пуст — программа ещё пишет в него. Ответы человеку и нам не различить, поэтому, если он мог скопировать сам, ждём до конца.
             let replied = copied != before && !job.mayBeCopiedByUser && board.types?.isEmpty == false
             guard replied || late else { return false }
             tap.watchUser(nil)
@@ -90,10 +96,14 @@ public final class SelectionEditor {
         guard board.changeCount == copied else { return }                   // человек успел скопировать своё
         let promise = Promise(result.text)
         let held = Held(saved, promise, put(promise))
-        tap.shortcut(9, .maskCommand)                                       // ⌘V
-        // Снова выделить вставленное: тогда повторное нажатие вернёт как было.
-        if result.text.count <= 200, !result.text.contains(where: \.isNewline) { tap.shortcut(123, .maskShift, times: result.text.count) }
-        if let l = result.lang { onSwapped(l) }
+        let short = result.text.count <= 200 && !result.text.contains(where: \.isNewline)
+        // Вставлять ли, решает перехват: сюда весть о нажатой клавише может опоздать.
+        tap.paste(selecting: short ? result.text.count : 0) { [self] pasted in
+            DispatchQueue.main.async { [self] in
+                held.pasted = pasted; held.sent = Self.now
+                if pasted, let l = result.lang { onSwapped(l) }
+            }
+        }
         wait(held)
     }
 
@@ -102,8 +112,13 @@ public final class SelectionEditor {
         phase = .holding(held)
         poll { [self] in
             guard case .holding(let now) = phase, now === held else { return true }
+            guard let pasted = held.pasted else {
+                // Ответа перехвата нет, буфер уже чужой или защита ввода прячет служебное нажатие: отозвать вставку. Ответ придёт в любом случае.
+                if tap.secure() || Self.now - held.sent >= Self.pastePatience || board.changeCount != held.number { tap.withdrawPaste() }
+                return false
+            }
             let age = Self.now - held.sent, taken = held.promise.taken.map { Self.now - $0 >= Self.rereading } ?? false
-            guard age >= Self.pastePatience || board.changeCount != held.number || (taken && age >= Self.hold) else { return false }
+            guard !pasted || age >= Self.pastePatience || board.changeCount != held.number || (taken && age >= Self.hold) else { return false }
             restore(held.saved, over: held.number)
             phase = .idle
             return true
@@ -132,6 +147,18 @@ public final class SelectionEditor {
     /// Повторяет `step` каждые 10 мс, пока он не вернёт true.
     private func poll(_ step: @escaping () -> Bool) {
         if !step() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { self.poll(step) } }
+    }
+
+    /// То же для ответа на ⌘C: `step` получает номер записи в буфере и время, увиденные до круга через поток перехвата.
+    /// Нажатие, изменившее буфер, перехват видел раньше программы. Круг возвращается после вести о нём, и запись человека не принять за ответ нам.
+    private func pollReply(_ step: @escaping (_ copied: Int, _ seen: Double) -> Bool) {
+        let copied = board.changeCount, seen = Self.now
+        tap.perform { [tap] in
+            tap.checkSecure()                                               // при защите ввода нажатий не видно вовсе
+            DispatchQueue.main.async {
+                if !step(copied, seen) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { self.pollReply(step) } }
+            }
+        }
     }
 
     // MARK: Буфер обмена

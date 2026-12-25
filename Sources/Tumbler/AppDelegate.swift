@@ -213,11 +213,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     @objc private func tick() {
         let ok = Self.fullAccess.map { AXIsProcessTrustedWithOptions($0) } ?? AXIsProcessTrusted()
         if trusted != ok { trusted = ok; windows.levelWelcome() }
-        // Открыто поле пароля: macOS прячет от нас нажатия, а всё, что было до него, лучше забыть.
         let secure = IsSecureEventInputEnabled()
-        if running, secure { forget() }
         secureSince = secure ? secureSince ?? ProcessInfo.processInfo.systemUptime : nil
-        if let tap, running { tap.perform { tap.stayWarm() } }
+        if let tap, running { tap.perform { tap.checkSecure(); tap.stayWarm() } }
         refresh()
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Core
 
 /// Перехват клавиатуры: получает нажатие раньше приложения, спрашивает движок и печатает правку.
@@ -62,7 +63,7 @@ public final class KeyboardTap {
     private var loop: CFRunLoop!
     private var tap: CFMachPort?, mouse: CFMachPort?, tail: CFMachPort?
     private var sources: [CFRunLoopSource] = []
-    private var idle: CFRunLoopTimer!
+    private var idle: CFRunLoopTimer!, watch: CFRunLoopTimer!
     private var scope = Scope.session
     private let source = CGEventSource(stateID: .privateState)
     private var gestures = GestureRecognizer()
@@ -70,6 +71,9 @@ public final class KeyboardTap {
     private var front: pid_t = -1           // программа впереди, по словам macOS
     private var clickedIn: pid_t = -1       // где щёлкнули после последнего нажатия
     private var onUserAction: ((Bool) -> Void)?
+    private var userActed = false           // человек нажал клавишу или щёлкнул после `watchUser`
+    /// Вставка, которая ждёт служебного нажатия. `spoiled` — человек успел раньше неё.
+    private var pasting: (selecting: Int, spoiled: Bool, answer: (Bool) -> Void)?
     private var switches = 0
     private var overrideUntil: UInt64 = 0
     private var awaiting: UInt64 = 0        // до какого времени ждать, что нажатая смена языка состоится
@@ -82,8 +86,8 @@ public final class KeyboardTap {
     private static let expectation = Clock.ticks(0.5)
     /// Сколько самое большее ждать, пока система переключит раскладку.
     private static let patience = Clock.ticks(5)
-    /// После такого простоя набранное стирается из памяти.
-    private static let memory: CFTimeInterval = 30
+    /// После такого простоя набранное стирается из памяти. Подменяется в проверках.
+    public var memory: CFTimeInterval = 30
 
     public init(engine: Engine) {
         self.engine = engine
@@ -92,8 +96,10 @@ public final class KeyboardTap {
         let thread = Thread { [unowned self] in
             Self.makeRealtime()
             loop = CFRunLoopGetCurrent()
-            idle = CFRunLoopTimerCreateWithHandler(nil, .infinity, 1e9, 0, 0) { [unowned self] _ in if !self.engine.strokes.isEmpty { self.engine.reset() } }
+            idle = CFRunLoopTimerCreateWithHandler(nil, .infinity, 1e9, 0, 0) { [weak self] _ in if self?.engine.strokes.isEmpty == false { self?.engine.reset() } }
             CFRunLoopAddTimer(loop, idle, .commonModes)
+            watch = CFRunLoopTimerCreateWithHandler(nil, .infinity, 1e9, 0, 0) { [weak self] _ in self?.watched() }
+            CFRunLoopAddTimer(loop, watch, .commonModes)
             ready.signal()
             CFRunLoopRun()
         }
@@ -114,7 +120,7 @@ public final class KeyboardTap {
     }
 
     /// Впереди теперь эта программа. Её правило узнано заранее: при первом нажатии не придётся спрашивать систему.
-    public func prepare(_ pid: pid_t, _ mode: Mode) { front = pid; if known.count > 200 { known = [:] }; known[pid] = mode }
+    public func prepare(_ pid: pid_t, _ mode: Mode) { keepWatch(); front = pid; if known.count > 200 { known = [:] }; known[pid] = mode }
     private var known: [pid_t: Mode] = [:]
 
     private static let sample = [5, 4, 11, 2, 17, 45].map { Stroke(code: $0, shift: false, caps: false, lang: .en) }
@@ -129,9 +135,66 @@ public final class KeyboardTap {
         CFRunLoopWakeUp(loop)
     }
 
-    /// Сообщать, что человек нажал клавишу или щёлкнул; true — он мог сам изменить буфер обмена: ⌘C, ⌘X или щелчок, которым выбирают «Копировать» в меню. nil — больше не сообщать.
-    /// Вызывается из потока перехвата.
-    public func watchUser(_ block: ((_ mayCopy: Bool) -> Void)?) { perform { [self] in onUserAction = block } }
+    /// Сообщать, что человек нажал клавишу или щёлкнул; true — он мог сам изменить буфер обмена: любое сочетание с ⌘ или ⌃, а Enter и щелчком выбирают «Копировать» в меню.
+    /// nil — больше не сообщать, но для `paste` действия человека запоминаются и дальше. Вызывается из потока перехвата.
+    public func watchUser(_ block: ((_ mayCopy: Bool) -> Void)?) {
+        perform { [self] in
+            onUserAction = block
+            if block != nil { userActed = false; if !isWatching { glance() } }
+        }
+    }
+
+    private func userDid(mayCopy: Bool) {
+        userActed = true
+        pasting?.spoiled = true
+        onUserAction?(mayCopy)
+    }
+
+    /// Нажать ⌘V и `selecting` раз ⇧←, если после `watchUser` человек ничего не нажал и не щёлкнул. Решается внутри перехвата, на служебном нажатии: клавиша человека его не обгонит.
+    /// `answer` вызывается из потока перехвата: true — напечатано, false — не будет. Служебное нажатие пропало — ответа нет до `withdrawPaste`.
+    public func paste(selecting n: Int, answer: @escaping (Bool) -> Void) {
+        perform { [self] in
+            pasting?.answer(false)
+            pasting = (n, userActed, answer)
+            postCarrier()
+        }
+    }
+
+    /// Больше не ждать: опоздавшее служебное нажатие ничего не вставит. Если вставка ещё не напечатана, её ответ — false.
+    public func withdrawPaste() { perform { [self] in let p = pasting; pasting = nil; p?.answer(false) } }
+
+    // MARK: Защита ввода
+
+    /// Пока она включена, macOS прячет от перехвата все нажатия, и служебные тоже. Подменяется в проверках.
+    public var secure: () -> Bool = { IsSecureEventInputEnabled() }
+
+    /// Защита ввода включена — человек мог нажать что угодно: набранное забыть, буфер обмена считать его. Вызывать из потока перехвата.
+    public func checkSecure() {
+        guard secure() else { return }
+        engine.reset(blind: true)
+        // Править уже нечего, но новый язык движок знать должен.
+        if let l = change { change = nil; engine.layoutChanged(to: l, byUser: true) }
+        userDid(mayCopy: true)
+    }
+
+    /// Следит ли таймер за защитой ввода.
+    public private(set) var isWatching = false
+    private var watchUntil: CFAbsoluteTime = 0
+
+    /// Перехват увидел действие человека: следить ещё `memory` секунд. Помнить может быть и нечего: защита скроет начало следующего слова.
+    private func keepWatch() {
+        watchUntil = CFAbsoluteTimeGetCurrent() + memory
+        if !isWatching { glance() }         // срок уже заведённого таймера не сдвигать: при частых нажатиях он не сработал бы никогда
+    }
+
+    /// Посмотреть ещё раз через 50 мс: программы включают защиту и на 0,1 с.
+    private func glance() { isWatching = true; CFRunLoopTimerSetNextFireDate(watch, CFAbsoluteTimeGetCurrent() + 0.05) }
+
+    private func watched() {
+        checkSecure()
+        // Защита замечена, и слово уже помечено — дальше таймер не нужен. Пока правится выделенное, нужен всегда.
+        if onUserAction != nil || (CFAbsoluteTimeGetCurrent() < watchUntil && !engine.expectsBlind) { glance() } else { isWatching = false }
+    }
 
     // MARK: Включение и выключение
 
@@ -207,14 +270,16 @@ public final class KeyboardTap {
         switch type {
         case .keyDown:
             let value = e.getIntegerValueField(.eventSourceUserData)
-            if value == Self.carrier { retarget(e); applyChange(proxy); return true }
+            if value == Self.carrier { retarget(e); applyChange(proxy); applyPaste(proxy); return true }
             if Self.isOwn(value) { return false }
+            keepWatch()
             gestures.spoil()
-            onUserAction?(e.flags.contains(.maskCommand) && [7, 8].contains(e.getIntegerValueField(.keyboardEventKeycode)))
+            userDid(mayCopy: !e.flags.isDisjoint(with: [.maskCommand, .maskControl]) || [36, 76].contains(e.getIntegerValueField(.keyboardEventKeycode)))
             keyDown(proxy, e)
             if !delivery.sent.isEmpty { delivery.fence = e.timestamp }
         case .flagsChanged:
             if Self.isOwn(e.getIntegerValueField(.eventSourceUserData)) { return false }
+            keepWatch()
             // 🌐 и Caps Lock тоже могут менять язык.
             if [57, 63].contains(e.getIntegerValueField(.keyboardEventKeycode)) { expectSwitch() }
             guard let g = gestures.flags(e.flags, code: e.getIntegerValueField(.keyboardEventKeycode), hotKey: hotKey, extra: extraGestures, now: mach_absolute_time()) else { return false }
@@ -226,8 +291,9 @@ public final class KeyboardTap {
             if type == .tapDisabledByTimeout, let tap, !CGEvent.tapIsEnabled(tap: tap) { onTimeout() }
             for t in [tap, mouse].compactMap({ $0 }) { CGEvent.tapEnable(tap: t, enable: true) }
         default:
+            keepWatch()
             gestures.spoil()
-            onUserAction?(true)
+            userDid(mayCopy: true)
             engine.reset(caution: Engine.midWordCaution)
             applyChange(proxy)
             clickedIn = front
@@ -242,7 +308,8 @@ public final class KeyboardTap {
         let pid = pid_t(e.getIntegerValueField(.eventTargetUnixProcessID))
         guard pid != target else { return }
         target = pid
-        engine.reset(caution: clickedIn == pid ? Engine.midWordCaution : 0)
+        // После защиты ввода это первая клавиша: начало слова могли набрать уже здесь.
+        engine.reset(caution: clickedIn == pid ? Engine.midWordCaution : 0, blind: engine.expectsBlind)
         engine.mode = known[pid] ?? modeFor(pid)
         known[pid] = engine.mode
     }
@@ -267,7 +334,7 @@ public final class KeyboardTap {
         if code == 49, !flags.isDisjoint(with: [.maskCommand, .maskControl]) { expectSwitch(); return }
         // Прочие сочетания клавиш могут сделать с текстом что угодно.
         guard flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) else { engine.reset(); return }
-        CFRunLoopTimerSetNextFireDate(idle, CFAbsoluteTimeGetCurrent() + Self.memory)
+        CFRunLoopTimerSetNextFireDate(idle, CFAbsoluteTimeGetCurrent() + memory)
 
         let before = engine.lang
         switch code {
@@ -281,7 +348,7 @@ public final class KeyboardTap {
             guard engine.char(code, shift: shift, caps: caps) != 0 else { engine.reset(); return }
             if e.getIntegerValueField(.keyboardEventAutorepeat) != 0, engine.detector.isLetterKey(Stroke(code: code, shift: shift, caps: caps, lang: before)) {
                 // Удержанная буква: вместо повторов программа может показать меню акцентов. Сколько букв на экране, неизвестно.
-                engine.reset(caution: Engine.midWordCaution)
+                engine.reset(caution: Engine.midWordCaution, blind: engine.inBlindWord)
             } else {
                 act(engine.key(code, shift: shift, caps: caps), proxy)
                 if engine.lang != before { switched() }
@@ -306,7 +373,7 @@ public final class KeyboardTap {
             perform { [self] in onSelection(g) }
             return false
         }
-        CFRunLoopTimerSetNextFireDate(idle, CFAbsoluteTimeGetCurrent() + Self.memory)
+        CFRunLoopTimerSetNextFireDate(idle, CFAbsoluteTimeGetCurrent() + memory)
         // Сначала программа увидит, что модификатор отпущен, и только потом правку.
         release.setIntegerValueField(.eventSourceUserData, value: Self.mark)
         post(release, proxy)
@@ -345,7 +412,12 @@ public final class KeyboardTap {
         guard byUser, l != engine.lang, !engine.strokes.isEmpty else { change = nil; engine.layoutChanged(to: l, byUser: byUser); return }
         // Может понадобиться правка, а печатать её можно только внутри перехвата: иначе клавиша, нажатая прямо сейчас, её обгонит.
         change = l
-        guard let e = CGEvent(keyboardEventSource: source, virtualKey: 127, keyDown: true) else { return }
+        postCarrier()
+    }
+
+    /// Код 68 не назначен ни одной клавише и ничего не печатает. Код 127 не годится: в окне livetest такое нажатие до перехвата не доходит.
+    private func postCarrier() {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: 68, keyDown: true) else { return }
         e.flags = []
         e.setIntegerValueField(.eventSourceUserData, value: Self.carrier)
         post(e, nil)
@@ -357,6 +429,18 @@ public final class KeyboardTap {
         change = nil
         act(engine.layoutChanged(to: l, byUser: true), proxy)
         if engine.lang != l { switched() }
+    }
+
+    /// Только на служебном нажатии: на клавише человека вставка опоздала бы.
+    private func applyPaste(_ proxy: CGEventTapProxy) {
+        guard let p = pasting else { return }
+        pasting = nil
+        if !p.spoiled {
+            press(9, nil, .maskCommand, proxy)
+            // Снова выделить вставленное: тогда повторное нажатие вернёт как было.
+            for _ in 0..<p.selecting { press(123, nil, .maskShift, proxy) }
+        }
+        p.answer(!p.spoiled)
     }
 
     /// Уведомления о раскладке нет слишком долго: языка не сменили.
@@ -493,10 +577,8 @@ public final class KeyboardTap {
         return true
     }
 
-    /// Сочетание клавиш для работы с выделенным текстом: ⌘C, ⌘V, ⇧←.
-    public func shortcut(_ code: CGKeyCode, _ flags: CGEventFlags, times: Int = 1) {
-        for _ in 0..<times { press(code, nil, flags, nil) }
-    }
+    /// Сочетание клавиш для работы с выделенным текстом: ⌘C.
+    public func shortcut(_ code: CGKeyCode, _ flags: CGEventFlags) { press(code, nil, flags, nil) }
 }
 
 /// Время в единицах `mach_absolute_time`.

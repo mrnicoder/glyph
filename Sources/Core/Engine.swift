@@ -83,6 +83,7 @@ public final class Engine {
     private var flips = 0               // сколько раз текущее слово уже исправлено автоматически
     private var caution: Float = 0      // осторожность, накопленная контекстом
     private var firstCaution: Float = 0 // осторожность для самого первого слова: слева от него может стоять начало слова
+    private var blind = false           // начало первого слова неизвестно: само оно не меняется, сколько бы раз к нему ни вернулись
     private var switchedByUs = false    // текущую раскладку включила программа, а не человек
     private var ours = false            // раскладку включила правка Glyph в этой строке: человек мог и не заметить
     private var seenEn = 0, seenRu = 0  // сколько слов каждого языка подтвердилось в этой строке
@@ -109,7 +110,8 @@ public final class Engine {
 
     /// Курсор мог оказаться где угодно: всё забыть. `caution` — насколько осторожно судить первое слово после этого:
     /// 0 — оно начинается с начала, `midWordCaution` — возможно, с середины.
-    public func reset(caution c: Float = 0) {
+    /// `blind` — часть нажатий скрыла защита ввода: первое слово до пробела не трогать вовсе, иначе исправится только его видимый конец. ⌥ действует и на него.
+    public func reset(caution c: Float = 0, blind b: Bool = false) {
         wipe()
         epoch += 1
         wordStart = 0
@@ -118,7 +120,7 @@ public final class Engine {
         locked = false; rejecting = false; flips = 0
         mark = nil; turn = nil; turned = false; decided = nil; before = nil; ours = false
         seenEn = 0; seenRu = 0; code = 0
-        caution = 0; firstCaution = c
+        caution = 0; firstCaution = c; blind = b
     }
 
     /// Затирает нажатия в памяти, а не только забывает об их количестве.
@@ -245,7 +247,7 @@ public final class Engine {
         if before != nil { before = nil }
         var action = Action.none
         if strokes.count > wordStart {
-            if let text = snippet(b) {
+            if !isBlind(wordStart), let text = snippet(b) {
                 action = .expand(delete: strokes.count - wordStart, text: text)
                 reset()
                 return action
@@ -274,8 +276,15 @@ public final class Engine {
         return action
     }
 
+    /// Первое слово трогать нельзя, а из него ещё ничего не видно.
+    public var expectsBlind: Bool { blind && strokes.isEmpty }
+    /// Сейчас набирают то самое слово. Кто стирает память посреди слова, пометку сохраняет.
+    public var inBlindWord: Bool { isBlind(wordStart) }
+    /// Слово с номера `start` — то самое, начало которого неизвестно.
+    @inline(__always) private func isBlind(_ start: Int) -> Bool { blind && start == 0 }
+
     private var mayAct: Bool {
-        autoSwitch && !locked && (mode == .full || (mode == .toLatinOnly && lang == .ru))
+        autoSwitch && !locked && !isBlind(wordStart) && (mode == .full || (mode == .toLatinOnly && lang == .ru))
     }
 
     /// Можно ли по правилу программы самим писать на этом языке.
@@ -297,6 +306,7 @@ public final class Engine {
     /// Есть ли что решать: перед нажатием стоят буквы, и вся эта часть слова на прежнем языке.
     /// Часть до знака, «html-» или «по-», решена, когда его набрали; пересматривается она, только если правка Glyph словом не стала.
     private func turnedWord(_ start: Int, _ at: Int, from: Lang, fixed: Bool, ours: Bool, _ earlier: [Doubt]) -> Turn? {
+        if isBlind(start) { return nil }
         let sign = !detector.isLetterKey(strokes[at - 1])
         if sign, !fixed || slice(start, at, { detector.read($0, as: from, complete: true) }).known { return nil }
         let a = sign ? start : lastSegment(start, at) ?? start
@@ -768,6 +778,7 @@ public final class Engine {
         eraseLast(cut)
         epoch += 1
         firstCaution = 0
+        if wordStart > 0 { blind = false }                                  // первое слово уже забыто
         wordStart = max(0, wordStart - cut)
         doubts.removeAll(keepingCapacity: true)
         undo = nil; before = nil; decided = nil

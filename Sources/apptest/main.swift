@@ -1,6 +1,6 @@
 // Проверка в настоящих программах. Запускает их отдельные копии: ваши окна и вкладки не участвуют.
-//   apptest [installed] <brave|chrome|textedit|terminal>…
-// installed — исправляет установленный «Glyph», а не код из этой утилиты.
+//   apptest [installed] [selection] <brave|chrome|textedit|terminal>…
+// installed — исправляет установленный «Glyph», а не код из этой утилиты. selection — в браузерах только выделенный текст, 5 раз подряд.
 //
 // Предохранитель: последним в цепочке стоит второй перехват. Он гасит каждое тестовое нажатие, если его получатель — не запущенная копия.
 import AppKit
@@ -12,6 +12,7 @@ import Input
 setvbuf(stdout, nil, _IOLBF, 0)
 var args = Array(CommandLine.arguments.dropFirst())
 let installed = args.contains("installed"); args.removeAll { $0 == "installed" }
+let onlySelection = args.contains("selection"); args.removeAll { $0 == "selection" }
 let testMark: Int64 = 0x5445_5354
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 let switcher = LayoutSwitcher()
@@ -174,6 +175,7 @@ func browser(_ name: String, _ path: String) throws {
     let end = Date().addingTimeInterval(15); while value() != "готово" { if Date() > end { throw Stop(why: "страница не открылась") }; pump(0.2) }
     try front(a)
     func clear() { send(80); pump(0.3) }
+    if onlySelection { for _ in 1...5 { clear(); try selection(name, value) }; return }
     for (s, l) in [("привет, как дела? ", Lang.en), ("hello, how are you? ", .ru), ("в Figma лежит макет ", .en)] { clear(); try type(s, on: l); expect(name, value(), s) }
     clear(); try type("привет ", on: .en); try option(); expect("\(name), ⌥ отменяет", value(), "ghbdtn "); try option(); expect("\(name), ⌥ возвращает", value(), "привет ")
     // Как человек: забыл сменить язык; сменил ⌘Space перед словом и печатает сразу; спохватился посреди слова.
@@ -182,11 +184,29 @@ func browser(_ name: String, _ path: String) throws {
     for w in [0.0, 0.03, 0.06] { clear(); try human(plain, on: .ru, manual: true, wait: w); expect("\(name), ⌘Space перед словом, через \(Int(w * 1000)) мс", value(), plain) }
     // После 2 клавиш нажатие попало бы между «b» и «потом»: от «plan b» это не отличить, и слово намеренно не трогается.
     for k in [1, 3, 4, 5] { clear(); try human(mixed, on: .ru, slip: k, wait: 0.15); expect("\(name), ⌘Space после \(k) букв", value(), mixed) }
-    // Выделенный текст: настоящий буфер обмена, его содержимое должно вернуться.
-    let had = NSPasteboard.general.string(forType: .string)
-    clear(); try type("привет мир", on: .ru); send(79); pump(0.3); try option(); expect("\(name), выделенный текст", value(), "ghbdtn vbh")
-    pump(1.5)   // прежнее содержимое возвращается через 2 с после вставки, option() уже подождал 1 с
-    expect("\(name), буфер обмена", NSPasteboard.general.string(forType: .string) == had ? "прежний" : "изменён", "прежний")
+    clear(); try selection(name, value)
+}
+/// Выделенный текст: настоящий буфер обмена, его содержимое должно вернуться. Ждёт до 15 с: под нагрузкой браузер отвечает не сразу, а возврат и без неё занимает 2 с.
+/// Пока буфер держит правку, читать его нельзя: «Glyph» примет это за ответ программы. Видны только номер записи и метка.
+func selection(_ name: String, _ value: () -> String) throws {
+    let board = NSPasteboard.general, had = board.string(forType: .string), mark = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    try type("привет мир", on: .ru); send(79); pump(0.3)
+    let start = ProcessInfo.processInfo.systemUptime
+    var log: [String] = [], text = value(), number = board.changeCount, secure = false, held = false, edited: Double?, back: Double?
+    log.append("до правки \(text.debugDescription)")
+    send(58, .maskAlternate, type: .flagsChanged); send(58, [], type: .flagsChanged)
+    while edited == nil || back == nil {
+        pump(0.005); try checkpoint()
+        let t = ProcessInfo.processInfo.systemUptime - start, at = String(format: "%.2f с", t); if t > 15 { break }
+        if IsSecureEventInputEnabled() != secure { secure.toggle(); log.append("\(at) защита ввода \(secure ? "включилась" : "выключилась")") }
+        let now = value(); if now != text { text = now; log.append("\(at) текст \(now.debugDescription)"); if now == "ghbdtn vbh" { edited = t } }
+        guard board.changeCount != number else { continue }
+        number = board.changeCount; let ours = board.types?.contains(mark) == true
+        log.append("\(at) буфер №\(number)\(ours ? ", правка" : "")"); if held, !ours { back = t }; held = ours
+    }
+    expect("\(name), выделенный текст", value(), "ghbdtn vbh")
+    expect("\(name), буфер обмена", board.string(forType: .string) == had ? "прежний" : "изменён", "прежний")
+    if let edited, let back { print(String(format: "  правка через %.2f с, буфер вернулся через %.2f с", edited, back)) } else { print("  " + log.joined(separator: "; ")) }
 }
 func textEdit() throws {
     let f = work.appendingPathComponent("Проверка Glyph.txt"); try! "".write(to: f, atomically: true, encoding: .utf8)
