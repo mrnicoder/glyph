@@ -5,6 +5,7 @@
 //   selftest gate                          — порог точности и скорости: код 1, если стало хуже
 //   selftest toggle [n] [файл]             — смена языка посреди слова: сколько слов испорчено, с n примерами; из файла — смешанные и незнакомые слова
 //   selftest slip <файл> [строк] [n]        — человек забывает сменить язык и жмёт ⌘Space через 1…6 клавиш: сколько слов испорчено
+//   selftest human <файл> [зерно]           — набор целого файла, как у живого человека: забывает и поздно меняет язык, опечатывается, стирает
 //   selftest speed                         — время на одно нажатие
 //   selftest fuzz <секунд> <зерно>         — случайные действия, сверка экрана с памятью
 //   selftest try "<текст>"                 — показать, что получится при наборе вслепую с неверной раскладкой
@@ -61,6 +62,7 @@ case "twins":
 case "gate": gate()
 case "toggle": exit(toggle(show: args.count > 2 ? Int(args[2])! : 0, file: args.count > 3 ? args[3] : nil) ? 0 : 1)
 case "slip": exit(slips(file: args[2], limit: args.count > 3 ? Int(args[3])! : .max, show: args.count > 4 ? Int(args[4])! : 0) ? 0 : 1)
+case "human": exit(human(file: args[2], seed: args.count > 3 ? UInt64(args[3])! : 1) ? 0 : 1)
 case "price": price(args.count > 2 ? Float(args[2])! : Engine.midWordCaution)
 case "random": random()
 case "speed": speed()

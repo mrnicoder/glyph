@@ -37,7 +37,7 @@ public final class Detector {
 
     private static let leading = table([
         "(": 5, "\"": 5, "«": 5, "'": 7, "-": 5, "@": 5, "#": 5, "/": 6, ".": 9, "$": 7, "~": 7, "[": 8, "{": 8, "<": 8,
-        "*": 6, "_": 7, "+": 6, "№": 5, "?": 10, "!": 8, ",": 13, ";": 13, ":": 9, "`": 8, "&": 10, "=": 8, "%": 10,
+        "*": 6, "_": 7, "+": 6, "№": 5, "?": 10, "!": 8, ",": 17, ";": 17, ":": 9, "`": 8, "&": 10, "=": 8, "%": 10,
         "\\": 9, "|": 10, "]": 14, "}": 14, ")": 12, "^": 10, ">": 9, "§": 14, "±": 14], other: 12)
     private static let trailing = table([
         ".": 2, ",": 2, "?": 3.5, "!": 3.5, ":": 4, ")": 4, ";": 6, "\"": 5, "»": 5, "'": 7, "…": 3, "-": 6, "/": 7,
@@ -155,6 +155,7 @@ public final class Detector {
     // Пороги подобраны на половине текстов, вторая половина оставлена для проверки.
     static let unknownFinal: Float = 4         // слова нет в словаре
     static let unknownEarly: Float = 9         // то же, пока слово ещё печатается
+    static let onlyKnown: Float = 6.5          // слово есть в словаре только в другой раскладке. При 6 портится код «type(dct)»
     static let gibberishBase: Float = 14       // дороже этого бывают только случайные буквы
     static let gibberishPerLetter: Float = 5
 
@@ -177,7 +178,8 @@ public final class Detector {
     }
 
     /// Законченное слово. `extra` — дополнительная осторожность, её добавляет контекст.
-    public func judge(_ s: UnsafeBufferPointer<Stroke>, current l: Lang, extra: Float) -> Verdict {
+    /// `whole` — начало слова известно; иначе это может быть лишь его конец.
+    public func judge(_ s: UnsafeBufferPointer<Stroke>, current l: Lang, extra: Float, whole: Bool = true) -> Verdict {
         let cur = read(s, as: l, complete: true)
         var alt = read(s, as: l.other, complete: true)
         let junk = cur.gibberish
@@ -216,9 +218,12 @@ public final class Detector {
             if !alt.abbreviation, alt.gibberish { return Verdict(delta: min(0, cur.bits - alt.bits), needed: 99, keepLast: 0, letters: alt.letters, gibberish: junk) }
             need += alt.abbreviation ? 6 : Self.unknownFinal
         }
-        else if alt.abbreviation, alt.letters >= 3, !cur.known {
+        else if !cur.known, alt.letters >= 3, alt.abbreviation || whole {
+            // Нужное чтение — слово, нынешнее — нет: «сым» → «csv», «ghj» → «про».
+            // Конец слова («вшую») не обязан быть словом, поэтому без начала правило не действует.
+            need = Self.onlyKnown
             // «ГКД» → «URL», «ЦДФТ» → «WLAN». Русских сокращений с Ъ, Ы, Ь не бывает: «КЫФ» — точно «RSA».
-            need = l == .ru && s.contains(where: hasSign) ? -2 : alt.letters == 3 && alt.bits < 15.5 ? 3.5 : 6.5
+            if alt.abbreviation { need = l == .ru && s.contains(where: hasSign) ? -2 : alt.letters == 3 && alt.bits < 15.5 ? 3.5 : need }
         }
         // Смесь букв и цифр — чаще артикул, код или пароль, чем слово.
         if cur.digitsAfterLetters || alt.digitsAfterLetters { need += cur.lettersAfterDigits || alt.lettersAfterDigits ? 60 : (alt.longest <= 2 ? 9 : 6) }

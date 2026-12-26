@@ -66,6 +66,18 @@ private func behind(_ words: [String], _ l: Lang, late: Int) -> Tally {
     return r
 }
 
+/// Верное слово, пробел, и только потом человек меняет язык: следующее слово будет на другом. Цена правила «спохватился».
+private func afterSpace(_ words: [String], _ l: Lang, late: Int) -> Tally {
+    var r = Tally()
+    let t = Typist(model: model, layouts: layouts, start: l)
+    for w in words {
+        t.start(l)
+        t.keys(before[l]! + w + " ", l); t.toggle(late: late); t.keys(before[l.other]!, l.other); t.arrive()
+        r.add(w + " " + before[l.other]!, String(t.field.string.dropFirst(before[l]!.count)))
+    }
+    return r
+}
+
 /// Слово, ⌘Space, знак, пробел. `right` — слово набрано верно, язык меняют ради следующего; иначе начато не на том языке.
 /// Без знака (`sign` пуст) — то же, но сразу пробел.
 /// `ours` — строка начата не на том языке, и верный включил Glyph: человек об этом мог и не знать.
@@ -158,6 +170,7 @@ func toggle(show: Int, file: String? = nil) -> Bool {
     }
     for l in [Lang.en, .ru] {
         let name = l == .en ? "англ." : "рус.", words = everyday(l)
+        row("\(name) верное слово, пробел, ⌘Space", late { afterSpace(words + frequent(l, 1...40, 3000), l, late: $0) }, max: nil)
         for sign in [",", ".", ":"] {
             row("\(name) верное слово, ⌘Space, «\(sign)»", late { signed(words, l, right: true, sign, late: $0) }, max: 0)
             row("\(name) то же, язык включил Glyph, «\(sign)»", late { signed(words, l, right: true, ours: true, sign, late: $0) }, max: nil)

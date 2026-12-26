@@ -1,6 +1,8 @@
 // Проверка в настоящих программах. Запускает их отдельные копии: ваши окна и вкладки не участвуют.
-//   apptest [installed] [selection] <brave|chrome|textedit|terminal>…
+//   apptest [installed] [selection|hard] <brave|chrome|textedit|terminal>…
+//   apptest keys   — без окон и нажатий: сама сверка клавиш замечает потерю, повтор и перестановку
 // installed — исправляет установленный «Glyph», а не код из этой утилиты. selection — в браузерах только выделенный текст, 5 раз подряд.
+// hard — четыре длинных абзаца из exam/hard.txt, быстрый набор: потерянные клавиши и неверные слова отдельно. На все программы не больше 5 минут.
 //
 // Предохранитель: последним в цепочке стоит второй перехват. Он гасит каждое тестовое нажатие, если его получатель — не запущенная копия.
 import AppKit
@@ -13,11 +15,83 @@ setvbuf(stdout, nil, _IOLBF, 0)
 var args = Array(CommandLine.arguments.dropFirst())
 let installed = args.contains("installed"); args.removeAll { $0 == "installed" }
 let onlySelection = args.contains("selection"); args.removeAll { $0 == "selection" }
+let onlyHard = args.contains("hard"); args.removeAll { $0 == "hard" }
 let testMark: Int64 = 0x5445_5354
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 let switcher = LayoutSwitcher()
 guard let layouts = switcher.pair, let startLang = switcher.current else { print("нет раскладок"); exit(2) }
 let keysOf: [Lang: [UInt16: Stroke]] = [.en: layouts[.en].strokes(lang: .en), .ru: layouts[.ru].strokes(lang: .ru)]
+
+// MARK: Сверка клавиш
+
+/// Язык, на котором задуман каждый знак: его определяет первая буква слова.
+func intents(_ u: [UInt16], from start: Lang) -> [Lang] {
+    var intent = start
+    return u.indices.map { i in
+        if i == 0 || u[i - 1] == 32 { intent = u[i...].prefix { $0 != 32 }.lazy.compactMap { LanguageModel.letter($0, .en) != 0 ? Lang.en : LanguageModel.letter($0, .ru) != 0 ? .ru : nil }.first ?? intent }
+        return intent
+    }
+}
+/// Клавиши, которыми набирают текст. nil — какого-то знака нет на клавиатуре.
+func codes(_ s: String) -> [UInt8]? {
+    let u = Array(s.utf16), langs = intents(u, from: .ru), k = u.indices.compactMap { u[$0] == 32 ? 49 : keysOf[langs[$0]]![u[$0]]?.code }
+    return k.count == u.count ? k : nil
+}
+struct KeyDiff { var lost = 0, extra = 0, swapped = 0, other = 0, places: [String] = []; var total: Int { lost + extra + swapped + other } }
+/// Сравнивает нажатые клавиши с полученным текстом. Раскладка не важна: знак подходит клавише, если она даёт его хотя бы в одной.
+func compare(_ keys: [UInt8], _ got: String) -> KeyDiff {
+    let g = got.utf16.map { $0 == 0xA0 ? 32 : $0 }, n = keys.count, m = g.count
+    func same(_ i: Int, _ j: Int) -> Bool {
+        keys[i] == 49 ? g[j] == 32 : [Lang.en, .ru].contains { l in [false, true].contains { layouts[l].char(keys[i], shift: $0, caps: false) == g[j] } }
+    }
+    // Расстояние с перестановкой соседних, затем обратный проход: где что случилось.
+    var d = [[Int]](repeating: [Int](repeating: 0, count: m + 1), count: n + 1)
+    for i in 0...n { d[i][0] = i }
+    for j in 0...m { d[0][j] = j }
+    func swapped(_ i: Int, _ j: Int) -> Bool { i > 1 && j > 1 && keys[i - 1] != keys[i - 2] && same(i - 1, j - 2) && same(i - 2, j - 1) }
+    if n > 0, m > 0 {
+        for i in 1...n { for j in 1...m {
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (same(i - 1, j - 1) ? 0 : 1), swapped(i, j) ? d[i - 2][j - 2] + 1 : .max)
+        } }
+    }
+    var r = KeyDiff(), i = n, j = m
+    func note(_ what: String) { r.places.append("\(what) у клавиши \(i): …\(String(decoding: g[max(0, j - 12)..<min(m, j + 6)], as: UTF16.self))…") }
+    while i > 0 || j > 0 {
+        if i > 0, j > 0, same(i - 1, j - 1), d[i][j] == d[i - 1][j - 1] { i -= 1; j -= 1 }
+        else if swapped(i, j), d[i][j] == d[i - 2][j - 2] + 1 { r.swapped += 1; note("переставлено"); i -= 2; j -= 2 }
+        else if i > 0, d[i][j] == d[i - 1][j] + 1 { r.lost += 1; note("потеряно"); i -= 1 }
+        else if j > 0, d[i][j] == d[i][j - 1] + 1 { r.extra += 1; note("лишнее"); j -= 1 }
+        else { r.other += 1; note("не та клавиша"); i -= 1; j -= 1 }
+    }
+    r.places.reverse()
+    return r
+}
+/// Проверка самой сверки. Ни окон, ни нажатий, ни перехвата.
+func checkCompare() -> Never {
+    var bad = 0
+    let text = "Мы любим docker, и объект в Figma. ", keys = codes(text)!
+    for (name, got, want) in [
+        ("всё верно", text, [0, 0, 0, 0]), ("слова в чужой раскладке", "Vs k.,bv docker, b j,]trn d Figma. ", [0, 0, 0, 0]),
+        ("потеряна буква", "Мы любм docker, и объект в Figma. ", [1, 0, 0, 0]), ("потеряна буква в чужой раскладке", "Vs k.,v docker, и объект в Figma. ", [1, 0, 0, 0]),
+        ("потерян пробел", "Мы любимdocker, и объект в Figma. ", [1, 0, 0, 0]), ("буква удвоена", "Мы любим dockker, и объект в Figma. ", [0, 1, 0, 0]),
+        ("переставлены", "Мы любим dokcer, и объект в Figma. ", [0, 0, 1, 0]), ("чужая буква", "Мы любим dockar, и объект в Figma. ", [0, 0, 0, 1]),
+        ("потерян конец", "Мы любим docker, и объект в Fig", [4, 0, 0, 0]), ("пусто", "", [keys.count, 0, 0, 0])] {
+        let d = compare(keys, got), r = [d.lost, d.extra, d.swapped, d.other]
+        if r != want { bad += 1 }
+        print("\(r == want ? "✓" : "✗") \(name): потеряно, лишних, переставлено, не те = \(r)\(r == want ? "" : ", ожидалось \(want)") \(d.places.first ?? "")")
+    }
+    let picked = hardTexts()
+    if picked.count != 4 { bad += 1 }
+    print("\(picked.count == 4 ? "✓" : "✗") абзацев для hard: \(picked.count), знаков \(picked.map(\.count))")
+    print(bad == 0 ? "✓ сверка клавиш верна" : "✗ сверка клавиш: провалено \(bad)"); exit(bad == 0 ? 0 : 1)
+}
+/// Четыре самых длинных абзаца, но не длиннее 500 знаков: иначе три программы не уложатся в пять минут.
+func hardTexts() -> [String] {
+    let all = try! String(contentsOf: root.appendingPathComponent("exam/hard.txt"), encoding: .utf8).split(separator: "\n").map { "\($0) " }
+    return Array(all.filter { $0.count <= 500 && codes($0) != nil }.sorted { $0.count > $1.count }.prefix(4))
+}
+if args == ["keys"] { checkCompare() }
+
 let work = FileManager.default.temporaryDirectory.appendingPathComponent("tumbler-apptest-\(getpid())")
 try! FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 
@@ -44,14 +118,17 @@ let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 func pump(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
 let previous = NSWorkspace.shared.frontmostApplication
-var current: NSRunningApplication?, server: Process?, tap: KeyboardTap?, failures = 0, skipped = 0
+var current: NSRunningApplication?, server: Process?, tap: KeyboardTap?, failures = 0
+/// Программы, проверка которых ещё не дошла до конца. Что осталось здесь к выходу, то не проверено.
+var pending = args
+let deadline = onlyHard ? Date().addingTimeInterval(285) : .distantFuture
 
 func finish(_ code: Int32, _ why: String) -> Never {
     safety.allowed = -2
     tap?.stop(); current?.forceTerminate(); server?.terminate()
     switcher.select(startLang); previous?.activate(); pump(0.3)
     try? FileManager.default.removeItem(at: work)
-    print("\(why)  [в тестовые копии \(safety.passed), погашено \(safety.blocked)]"); exit(code)
+    print("\(why)\(pending.isEmpty ? "" : "; ✗ НЕ ПРОВЕРЕНО: \(pending.joined(separator: ", "))")  [в тестовые копии \(safety.passed), погашено \(safety.blocked)]"); exit(code)
 }
 struct Stop: Error { let why: String }
 
@@ -65,6 +142,7 @@ func send(_ code: Int, _ flags: CGEventFlags = [], type: CGEventType? = nil) {
     }
 }
 func checkpoint() throws {
+    if Date() > deadline { throw Stop(why: "вышло время") }
     if safety.foreign > 0 { throw Stop(why: "вы что-то нажали") }
     if NSWorkspace.shared.frontmostApplication?.processIdentifier != safety.allowed { throw Stop(why: "окно потеряло фокус") }
     // Программа впереди и программа, куда идут клавиши, — не всегда одно и то же: однажды пять букв ушли в чужой терминал.
@@ -73,7 +151,7 @@ func checkpoint() throws {
     if pid != safety.allowed { throw Stop(why: "клавиши идут не в тестовое окно") }
 }
 func waitIdle() -> Bool {
-    let end = Date().addingTimeInterval(120)
+    let end = min(deadline, Date().addingTimeInterval(120))
     while CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 6 || IsSecureEventInputEnabled() { if Date() > end { return false }; pump(0.3) }
     safety.foreign = 0; return true
 }
@@ -138,25 +216,48 @@ func cmdSpace() {
 }
 /// Набирает «как человек»: клавиши перекрываются, букву ставит раскладка. `manual` — перед словом другого языка жмёт ⌘Space,
 /// `slip` — жмёт его, только когда набрал столько букв этого слова. `wait` — пауза после ⌘Space.
-func human(_ s: String, on start: Lang, gap: Double = 0.06, manual: Bool = false, slip: Int = 0, wait: Double = 0) throws {
+/// `look` — смотрит на экран: не жмёт ⌘Space, если нужный язык уже включён, а двойную букву набирает двумя нажатиями.
+func human(_ s: String, on start: Lang, gap: Double = 0.06, manual: Bool = false, slip: Int = 0, wait: Double = 0, look: Bool = false) throws {
     switcher.select(start); pump(0.6)
-    var intent = start, last = -1, left = -1; let u = Array(s.utf16)
+    var intent = start, last = -1, left = -1; let u = Array(s.utf16), langs = intents(u, from: start)
     func lift() { if last >= 0 { hid(last, false); last = -1 } }
     for i in 0..<u.count {
         try checkpoint()
         if i == 0 || u[i - 1] == 32 {
-            let l = u[i...].prefix(while: { $0 != 32 }).lazy.compactMap { LanguageModel.letter($0, .en) != 0 ? Lang.en : LanguageModel.letter($0, .ru) != 0 ? .ru : nil }.first ?? intent
+            let l = langs[i]
             if l != intent { if slip > 0 { left = slip } else if manual { lift(); cmdSpace(); pump(wait) } }
             intent = l
         }
-        if left == 0 { lift(); cmdSpace(); pump(wait) }
+        if left == 0, !look || switcher.current != intent { lift(); cmdSpace(); pump(wait) }
         left -= left >= 0 ? 1 : 0
         let k = u[i] == 32 ? nil : keysOf[intent]![u[i]]!, code = k.map { Int($0.code) } ?? 49
+        if look, last == code { lift() }
         hid(code, true, k?.shift == true ? .maskShift : []); pump(gap * 0.4)
         if last != code { lift() }
         last = code; pump(gap * 0.6)
     }
     lift(); pump(0.8); try checkpoint()
+}
+
+/// Длинный текст быстрым набором. Норма — ни одной потерянной клавиши; неверные слова показаны отдельно, на код выхода они не влияют.
+/// В соседних программах способы меняются местами, чтобы каждая скорость прошла и вслепую, и с опоздавшим ⌘Space.
+func hard(_ name: String, _ shift: Int, clear: () throws -> Void, _ value: (Int) -> String) throws {
+    for (n, s) in hardTexts().enumerated() {
+        let gap = [0.06, 0.03, 0.015, 0.015][n], late = (n + shift) % 2 == 1
+        try clear()
+        try human(s, on: intents(Array(s.utf16), from: .ru)[0], gap: gap, slip: late ? 2 + n % 3 : 0, look: true)
+        // Под нагрузкой хвост доходит не сразу.
+        var got = value(n), quiet = Date()
+        let end = Date().addingTimeInterval(8)
+        while Date() < end, Date().timeIntervalSince(quiet) < 1 { pump(0.1); try checkpoint(); let v = value(n); if v != got { got = v; quiet = Date() } }
+        got = got.replacingOccurrences(of: "\u{a0}", with: " ")
+        let keys = codes(s)!, d = compare(keys, got)
+        if d.total > 0 { failures += 1 }
+        print("\(d.total == 0 ? "✓" : "✗") \(name), \(Int(gap * 1000)) мс, \(late ? "опоздавший ⌘Space" : "вслепую"): клавиш \(keys.count), потеряно \(d.lost), лишних \(d.extra), переставлено \(d.swapped), не те \(d.other)")
+        d.places.prefix(5).forEach { print("    " + $0) }
+        let a = s.split(separator: " "), b = got.split(separator: " "), wrong = zip(a, b).filter { $0 != $1 }
+        print("  неверных слов \(wrong.count + abs(a.count - b.count)) из \(a.count)\(wrong.isEmpty ? "" : ": " + wrong.prefix(12).map { "\($0) → \($1)" }.joined(separator: " | "))")
+    }
 }
 
 func browser(_ name: String, _ path: String) throws {
@@ -185,6 +286,7 @@ func browser(_ name: String, _ path: String) throws {
     let end = Date().addingTimeInterval(15); while value() != "готово" { if Date() > end { throw Stop(why: "страница не открылась") }; pump(0.2) }
     try front(a)
     func clear() { send(80); pump(0.3) }
+    if onlyHard { try hard(name, name == "Brave" ? 1 : 0, clear: clear) { _ in value() }; return }
     if onlySelection { for _ in 1...5 { clear(); try selection(name, value) }; return }
     for (s, l) in [("привет, как дела? ", Lang.en), ("hello, how are you? ", .ru), ("в Figma лежит макет ", .en)] { clear(); try type(s, on: l); expect(name, value(), s) }
     clear(); try type("привет ", on: .en); try option(); expect("\(name), ⌥ отменяет", value(), "ghbdtn "); try option(); expect("\(name), ⌥ возвращает", value(), "привет ")
@@ -221,18 +323,23 @@ func selection(_ name: String, _ value: () -> String) throws {
     if let edited, let back { print(String(format: "  правка через %.2f с, буфер вернулся через %.2f с", edited, back)) } else { print("  " + log.joined(separator: "; ")) }
 }
 func textEdit() throws {
+    if onlyHard { throw Stop(why: "для hard не годится: TextEdit сам меняет буквы и знаки") }
     let f = work.appendingPathComponent("Проверка Glyph.txt"); try! "".write(to: f, atomically: true, encoding: .utf8)
     let a = try launch(URL(fileURLWithPath: "/System/Applications/TextEdit.app"), args: ["-ApplePersistenceIgnoreState", "YES"], open: [f]); try front(a)
-    guard focused(a.processIdentifier) == "" else { throw Stop(why: "пустой документ не открылся") }
+    // Окно документа появляется позже самой программы, под нагрузкой — на секунды.
+    let end = Date().addingTimeInterval(10)
+    while focused(a.processIdentifier) != "" { if Date() > end { throw Stop(why: "пустой документ не открылся: \(focused(a.processIdentifier).prefix(40))") }; pump(0.2) }
     var all = ""
     for (s, l) in [("привет, как дела? ", Lang.en), ("hello, how are you? ", .ru)] { all += s; try type(s, on: l); expect("TextEdit (заглавную в начале ставит macOS)", focused(a.processIdentifier).lowercased(), all) }
 }
 func terminal() throws {
     let out = work.appendingPathComponent("line.txt"), sh = work.appendingPathComponent("test.command")
-    try! "#!/bin/zsh -f\necho 'Проверка Glyph, несколько секунд'\nexport LC_ALL=en_US.UTF-8\nfor i in 1 2; do v=''; vared -p '> ' v; print -r -- \"$v\" > '\(out.path)'\"$i\"; done\nsleep 5\n".write(to: sh, atomically: true, encoding: .utf8)
+    try! "#!/bin/zsh -f\necho 'Проверка Glyph, несколько секунд'\nexport LC_ALL=en_US.UTF-8\nfor i in \(onlyHard ? "1 2 3 4" : "1 2"); do v=''; vared -p '> ' v; print -r -- \"$v\" > '\(out.path)'\"$i\"; done\nsleep 5\n".write(to: sh, atomically: true, encoding: .utf8)
     try! FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sh.path)
     let a = try launch(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), args: ["-ApplePersistenceIgnoreState", "YES"], open: [sh]); try front(a); pump(1.5)
     func line(_ i: Int) -> String { send(36); pump(0.6); return ((try? String(contentsOfFile: out.path + "\(i)", encoding: .utf8)) ?? "<нет>").trimmingCharacters(in: .newlines) }
+    // Строка попадает в файл по Enter. Русских слов в терминале Glyph не создаёт, поэтому неверных слов здесь заведомо больше.
+    if onlyHard { var done: [Int: String] = [:]; try hard("Терминал", 0, clear: {}) { n in if done[n] == nil { done[n] = line(n + 1) }; return done[n]! }; return }
     try type("git status --short ", on: .ru); expect("Терминал, команда в русской раскладке", line(1), "git status --short ")
     try type("ghbdtn ", on: .en); expect("Терминал, латиница не тронута", line(2), "ghbdtn ")
 }
@@ -269,13 +376,15 @@ for what in args {
             case "chrome": try browser("Chrome", "/Applications/Google Chrome.app")
             case "textedit": try textEdit()
             case "terminal": try terminal()
-            default: print("неизвестно: \(what)")
+            default: throw Stop(why: "такой программы проверка не знает")
             }
-            safety.allowed = -2; current?.forceTerminate(); current = nil; server?.terminate(); server = nil; pump(0.5); break
+            safety.allowed = -2; current?.forceTerminate(); current = nil; server?.terminate(); server = nil; pump(0.5)
+            pending.removeAll { $0 == what }; break
         } catch {
             safety.allowed = -2; current?.forceTerminate(); current = nil; server?.terminate(); server = nil; pump(0.5)
-            print("– \(what), попытка \(attempt): \((error as? Stop)?.why ?? "\(error)")"); if attempt == 3 { skipped += 1 }
+            print("– \(what), попытка \(attempt): \((error as? Stop)?.why ?? "\(error)")")
+            if attempt == 3 || Date() > deadline { print("✗ НЕ ПРОВЕРЕНО: \(what)"); break }
         }
     }
 }
-finish(failures == 0 && skipped == 0 ? 0 : 1, failures > 0 ? "✗ провалено: \(failures)" : skipped > 0 ? "– не проверено: \(skipped)" : "✓ готово")
+finish(failures == 0 && pending.isEmpty && !args.isEmpty ? 0 : 1, failures > 0 ? "✗ провалено: \(failures)" : pending.isEmpty ? "✓ готово" : "провалов в проверенном нет")

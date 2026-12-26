@@ -122,17 +122,14 @@ final class Typist {
 
     /// Забывчивый человек: на каждом переходе между языками жмёт ⌘Space только после `k` клавиш, считая пробелы.
     /// Он помнит лишь то, что включил сам, поэтому жмёт и тогда, когда Glyph уже включил верный язык.
-    /// `between` — набранное до нажатия, если оно пришлось между словами: «b ⌘Space потом» по клавишам не отличить от «plan b ⌘Space потом».
-    var between: [Range<Int>] = []
     func slip(_ s: String, after k: Int, late: Int) -> Bool {
         let u = Array(s.utf16)
         guard var intent = u.lazy.compactMap(Self.script).first else { return false }
         var believed = engine.lang, typed = 0
-        between = []
         for i in u.indices {
             if i == 0 || u[i - 1] == 32 { intent = u[i...].prefix { $0 != 32 }.lazy.compactMap(Self.script).first ?? intent }
             if let l = Self.script(u[i]) { intent = l }
-            if intent == believed { typed = 0 } else if typed == k { if u[i - 1] == 32 { between.append(i - k..<i) }; toggle(late: late); believed = intent; typed = 0 }
+            if intent == believed { typed = 0 } else if typed == k { toggle(late: late); believed = intent; typed = 0 }
             if u[i] == 32 { space() } else {
                 guard let key = keys[intent]![u[i]] else { return false }
                 press(key.code, shift: key.shift)

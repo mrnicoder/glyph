@@ -126,7 +126,39 @@ private func toggles() {
         for late in 0...2 { check("github \(a)⌘Space\(b), опоздание \(late)", shown(story(["github \(a)", b], late: late, on: .en)), "github \(a)\(b)|ru") }
     }
     check("сомнительное слово исправлено вместе со словом, после которого нажали", shown(story(["github и не", " "], late: 0, on: .en)), "github и не |ru")
-    check("plan b, язык сменили перед словом", shown(story(["plan b ", "потом "], on: .en)), "plan b потом |ru")
+    // — язык сменили сразу после короткого слова: человек спохватился, решают частоты
+    for late in 0...2 {
+        for (a, b) in [("docker b ", "потом "), ("docker d ", "папке "), ("docker b d ", "папке "), ("docker vs ", "поставили "), ("Vs ", "поставили "), ("docker b ", "redis ")] {
+            let ru = [("b d", "и в"), ("Vs", "Мы"), ("vs", "мы"), (" b ", " и "), (" d ", " в ")].reduce(a) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+            let t = Typist(model: model, layouts: layouts, start: .en); t.start(.en)
+            t.keys(a, .en); t.toggle(late: late); t.keys(b, Typist.script(b.utf16.first!)!); t.arrive()
+            check("спохватился после «\(a)», опоздание \(late)", t.field.string, ru + b)
+        }
+        check("спохватился после «in», опоздание \(late)", shown(story(["слово шт ", "text "], late: late, on: .ru)), "слово in text |en")
+        // — слова, частые на своём языке, и верные длинные
+        for w in ["a", "I", "of", "to", "is", "plan", "docker", "open it", "keys", "Vitamin C", "plan B"] {
+            check("верное \(w)⌘Space, опоздание \(late)", shown(story(["\(w) ", "потом "], late: late, on: .en)), "\(w) потом |ru")
+        }
+        for w in ["я", "и", "в", "на", "это", "план", "3 шт", "мы"] {
+            check("верное \(w)⌘Space, опоздание \(late)", shown(story(["\(w) ", "docker "], late: late, on: .ru)), "\(w) docker |en")
+        }
+        // — перед союзом предлогов не бывает: догадка отзывается
+        for w in ["usb c", "plan b"] { check("\(w)⌘Space и, опоздание \(late)", shown(story(["\(w) ", "и потом "], late: late, on: .en)), "\(w) и потом |ru") }
+    }
+    // — язык включён прямо перед этим словом: оно набрано нарочно
+    check("одна буква между двумя сменами языка", shown(story(["слово ", "c ", "потом "], on: .ru)), "слово c потом |ru")
+    // — спохватился поздно: дальше в этой строке за раскладкой не следит. Сменил вовремя — следит
+    for late in 0...2 {
+        check("после опоздания «и» без ⌘Space, опоздание \(late)", shown(story(["поставил do", "cker b redis "], late: late, on: .ru)), "поставил docker и redis |en")
+        check("после своевременной смены, опоздание \(late)", shown(story(["поставил ", "docker b redis "], late: late, on: .ru)), "поставил docker b redis |en")
+        check("Vs⌘Space до пробела, опоздание \(late)", shown(story(["docker. Vs", " поставили "], late: late, on: .en)), "docker. Мы поставили |ru")
+    }
+    // — передумал и нажал ещё раз; отмена и память; правила программы
+    check("после «b» туда и обратно", shown(story(["docker b ", "", "tools "], on: .en)), "docker b tools |en")
+    check("«b» в исключениях", story(["docker b ", "потом "], on: .en) { $0.engine.never = ["b"] }.field.string, "docker b потом ")
+    t = story(["docker b ", ""], on: .en); t.hotkey()
+    check("⌥ отменяет и запоминает", "\(t.field.string)\(t.engine.never)", "docker b [\"b\"]")
+    check("терминал: «b» остаётся", story(["cat b ", "потом "], on: .en) { $0.engine.mode = .toLatinOnly }.field.string.hasPrefix("cat b "))
     check("plan b, намеренно смешанное слово", shown(story(["plan b PDF", "ка "], on: .en)), "plan b PDFка |ru")
     t = story(["github и п", "", "отом "], on: .en)
     check("туда и обратно с сомнительным словом", shown(t), shown(story(["github и потом "], on: .en)))
@@ -206,8 +238,8 @@ private func links() {
               "говорим docker о kubernetes, react а angular", "ставим docker и, если надо, redis"] {
         for l in [Lang.en, .ru] { check("между словами, начиная с \(l): \(s)", typed("\(s) ", on: l, finish: false).field.string, "\(s) ") }
     }
-    // — известная ошибка: «vue» и «мгу» — одни клавиши и почти равные частоты (перевес 1,5 бита), так же и в «установи vue». Служебные слова верны
-    for l in [Lang.en, .ru] { check("vue после «и», начиная с \(l)", typed("используем react и vue и docker для сборки ", on: l, finish: false).field.string, "используем react и мгу и docker для сборки ") }
+    // — «vue» и «мгу» — одни клавиши: строчными это «vue», заглавными — «МГУ»
+    for l in [Lang.en, .ru] { check("vue после «и», начиная с \(l)", typed("используем react и vue и docker для сборки ", on: l, finish: false).field.string, "используем react и vue и docker для сборки ") }
     // — русского в строке ещё не было: слово исправляется, если английскую включил Glyph, и остаётся, если человек
     for (s, kept) in [("github в chrome и firefox на linux ", "github d chrome b firefox на linux "), ("api и sdk для windows и linux ", "api b sdk для windows и linux "),
                       ("docker к kubernetes от google по api ", "docker r kubernetes от google по api "), ("the settings и the layout ", "the settings b the layout ")] {
@@ -249,6 +281,47 @@ private func links() {
     // — где вмешиваться нельзя
     check("только по клавише", typed("react и ", on: .ru, { $0.engine.mode = .manualOnly }, finish: false).field.string, "куфсе и ")
     check("терминал: русских букв не прибавилось", typed("cat b ", on: .ru, { $0.engine.mode = .toLatinOnly }, finish: false).field.string, "cat b ")
+}
+
+/// Одиночная заглавная буква: в начале предложения она обычна, посреди него задумана.
+private func capitals() {
+    for s in ["мы ставим docker. Я потом проверю ", "лежит в Figma. В ней макет ", "купил MacBook. У меня такой ", "это про Windows! К концу дня ", "открой Notion? С ним проще ",
+              "он сказал \"ok docker.\" И ушёл ", "он сказал ok. I think so. A good day "] {
+        for l in [Lang.en, .ru] { check("начало предложения, начиная с \(l): \(s)", typed(s, on: l, finish: false).field.string, s) }
+    }
+    for s in ["купи Vitamin C и plan B потом ", "возьми Vitamin C потом "] { for l in [Lang.en, .ru] { check("заглавная посреди строки, начиная с \(l): \(s)", typed(s, on: l, finish: false).field.string, s) } }
+    for s in ["open Windows. C drive is full ", "Read this. B side is better "] { check("английскую включил человек: \(s)", typed(s, on: .en, finish: false).field.string, s) }
+    // — слово на «б»: запятая перед английским словом хуже
+    for l in [Lang.en, .ru] { check("беру, начиная с \(l)", typed("новый iPhone беру завтра ", on: l, finish: false).field.string, "новый iPhone беру завтра ") }
+    for w in ["IKEA", "FigJam", "IELTS", "TOEFL", "Trello", "Revolut"] { check("название \(w)", typed("вот \(w) который ", on: .ru, finish: false).field.string, "вот \(w) который ") }
+}
+
+/// Технические и короткие английские слова, набранные в русской раскладке внутри русской фразы.
+private func terms() {
+    for w in ["csv", "dns", "key", "we", "bot", "tmux", "vps", "vue"] {
+        for sign in ["", ",", "."] {
+            let s = "вот \(w)\(sign) который нужен "
+            check("английское слово вслепую: \(w)\(sign)", typed(s, on: .ru, finish: false).field.string, s)
+            let right = Typist(model: model, layouts: layouts, start: .ru); right.start(.ru)
+            _ = right.type(s, switching: true, finish: false)
+            check("английское слово, язык меняет человек: \(w)\(sign)", right.field.string, s)
+        }
+    }
+    // — перечисление: перед словом Glyph уже исправил другое и сам сменил язык
+    for (before, w) in [("открой dns и ", "csv"), ("ставим docker и ", "git")] {
+        for sign in ["", ",", "."] {
+            for l in [Lang.en, .ru] {
+                for s in ["\(before)\(w)\(sign) ", "\(before)\(w)\(sign) потом "] { check("перечисление, начиная с \(l): \(s)", typed(s, on: l, finish: false).field.string, s) }
+            }
+        }
+    }
+    // — те же клавиши, но живое русское слово или сокращение
+    for w in ["МГУ", "еды", "учу", "луны", "ндс", "гост", "НДС", "ГОСТ", "ЦУ", "ИН", "РК"] {
+        for sign in ["", ",", "."] {
+            let s = "вот \(w)\(sign) который нужен "
+            check("русское слово верно: \(w)\(sign)", typed(s, on: .ru, finish: false).field.string, s)
+        }
+    }
 }
 
 /// Сокращения заглавными: английские, набранные в русской раскладке, исправляются, русские не портятся.
@@ -433,7 +506,9 @@ func units() {
     returned()
     toggles()
     links()
+    capitals()
     abbreviations()
+    terms()
     rules()
     // — преобразования выделенного текста
     check("смена раскладки", TextTransform.swapLayout("ghbdtn? rfr ltkf&", layouts)?.text ?? "", "привет, как дела?")

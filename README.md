@@ -85,12 +85,12 @@ flowchart LR
 
 Glyph scores each word with a frequency dictionary and with the probabilities of four-letter sequences. The second part handles names, slang and typos. Everything runs on your Mac, and the model is a single file that is only read.
 
-Measured on version 1.3.0, on one Mac with Apple Silicon:
+Measured on version 1.5.0, on one Mac with Apple Silicon:
 
 | | Russian | English |
 |---|---:|---:|
-| Correct words spoiled | 0.006 % | 0.007 % |
-| Wrong-layout words left unfixed | 1.10 % | 0.63 % |
+| Correct words spoiled | 0.007 % | 0.007 % |
+| Wrong-layout words left unfixed | 1.06 % | 0.61 % |
 
 The usual added delay, measured on version 1.2.1, is about 2 ms per key press. Under full CPU load macOS itself can hold key events for up to hundreds of milliseconds, with or without fixes.
 
@@ -123,6 +123,8 @@ What it does not promise:
 - While an app keeps secure input on (in a password field, sometimes without one), Glyph sees no keys and fixes nothing. It leaves the word you were typing at that moment as it is, and fixes the next one as usual.
 - Undo an automatic fix, and the word goes to Exceptions. Bring the fix back right away, and the word leaves Exceptions.
 - When you mix languages without looking at the layout, Glyph also fixes short words such as «и», «в», "in" and "of" between words of the other language: "используем react и docker". It has to have switched the layout in that line itself first. The price: "купил vitamin c" becomes "купил vitamin с" with a Russian letter, and <kbd>⌥</kbd> brings it back.
+- Glyph knows several hundred technical words: git, csv, tmux, kubectl. A rarer one, such as ffmpeg, may stay unfixed; press <kbd>⌥</kbd>. Some words share their keys with a real Russian word and stay as typed: tls is «еды», exe is «учу». Lowercase «мгу» becomes “vue”, while «МГУ» in capitals stays.
+- If you notice the wrong layout right after a short word and press <kbd>⌘</kbd> <kbd>Space</kbd>, Glyph fixes that word too: “docker b” becomes “docker и”. The price: “plan b” followed at once by <kbd>⌘</kbd> <kbd>Space</kbd> becomes “plan и”; <kbd>⌥</kbd> brings it back.
 - If you switch the layout in the middle of a word, for example with <kbd>⌘</kbd> <kbd>Space</kbd>, Glyph puts the whole word into one language. Mixed words such as “PDFка” stay as typed.
 - After a click in the middle of a text, Glyph does not fix the first two letters on its own, because they may be the end of a word. The word is fixed together with the next one, or when you press <kbd>⌥</kbd>.
 - When a password is shown as dots, macOS usually hides key presses from all apps. The menu bar icon then becomes an outline, and the menu shows the reason. If the password is visible, Glyph may see the key presses like any others.
@@ -167,7 +169,7 @@ Thanks to the permanent key, macOS treats a new build as the same app and keeps 
 
 ## Status
 
-Version 1.3.0 was tested on one Mac with Apple Silicon and macOS 27.3. Not tested yet: installation on another Mac, launch after a restart, a real Intel Mac and older macOS versions. The details are in [`CLAUDE.md`](CLAUDE.md), in Russian.
+Version 1.5.0 was tested on one Mac with Apple Silicon and macOS 27.3. Not tested yet: installation on another Mac, launch after a restart, a real Intel Mac and older macOS versions. The details are in [`CLAUDE.md`](CLAUDE.md), in Russian.
 
 ## Uninstalling
 
